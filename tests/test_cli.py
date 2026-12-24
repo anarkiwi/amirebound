@@ -75,6 +75,26 @@ def test_pack(tmp_path):
     with pytest.raises(SystemExit):
         app.main(args)
     app.write(system, "S/Startup-Sequence", b"LoadWB\n")
+    data = tmp_path / "collection"
+    args.extend(["--data", str(data)])
+    with pytest.raises(NotADirectoryError):
+        app.main(args)
+    assert not image.exists()
+    data.mkdir()
     app.main(args)
     with image.open("rb") as disk:
         assert disk.read(4) == b"RDSK"
+
+
+def test_whdload(tmp_path):
+    source = tmp_path / "runtime"
+    target = tmp_path / "overlay"
+    app.write(source, "WHDLoad_dev.lha", b"fixture")
+    app.write(source, "Kickstarts/kick34005.A500.RTB", b"table")
+    app.write(source, "Kickstarts/kick34005.A500", b"rom")
+    with patch("amirebound.lhafile.Lhafile") as package:
+        package.return_value.read.side_effect = lambda name: name.encode()
+        app.install_whdload(source, target)
+    assert (target / "C/WHDLoad").read_bytes() == b"WHDLoad/C/WHDLoad"
+    assert (target / "S/WHDLoad.prefs").read_bytes() == b"SavePath=flash2:Saves\n"
+    assert (target / "Devs/Kickstarts/kick34005.A500").read_bytes() == b"rom"

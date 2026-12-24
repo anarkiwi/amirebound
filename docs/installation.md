@@ -11,7 +11,19 @@ make install PROFILE=cd32-tf360
 
 Choose an integer `SIZE_MIB` that fits your card. Each build creates a new sparse file named after its profile. Output needs hard-link support. Set `OUTPUT` to a fresh absolute directory to repeat a build. The default is the ignored `build/` directory in the checkout.
 
-The first MiB contains the RDB. The bootable `flash` partition occupies 304 MiB. The remainder is `flash2`. Both use DOS3 FFS with 4096-byte blocks. The default 1024 MiB image leaves unused space on larger cards.
+The first MiB contains the RDB. The bootable `flash` partition occupies 304 MiB. The remainder is `flash2`. Both use 4096-byte FFS blocks and default to DOS3. The default 1024 MiB image leaves unused space on larger cards.
+
+## Optional software collection
+
+Pass an absolute directory on the Docker host to either `make install` or `make pack`. Keep `OUTPUT` outside this tree.
+
+```sh
+make install PROFILE=cd32-tf360 DATA="$PWD/build/collection" SIZE_MIB=8192 OUTPUT="$PWD/build/card"
+```
+
+The directory must already exist. Docker mounts it read-only. Its contents go directly into the root of `flash2:` using DOS7 FFS for long filenames. For example, `collection/Games` becomes `flash2:Games`. Use unpacked files and include any FS-UAE `.uaem` sidecars to preserve protection bits and comments. The packer rejects symlinks and case collisions. Leave room for filesystem overhead when sizing the image.
+
+The Python CLI accepts `--data PATH` for both commands. Omit the option for an empty DOS3 data partition.
 
 ## Private inputs
 
@@ -45,3 +57,28 @@ Boot a copy of each image first. Confirm Workbench starts from flash, flash2 mou
 ## Separate media and packing commands
 
 `make prepare PROFILE=cd32-tf360` exports a private kit of ADFs, the emulation ROM, extracted installers and a profile overlay. To pack a custom system instead, place the installed directory under `build/cd32-tf360/system` with `S/Startup-Sequence`, then run `make pack PROFILE=cd32-tf360`. The packer applies the kit overlay in the image and supports FS-UAE `.uaem` metadata and an adjacent `system.xdfmeta`. The automated install uses neither previously exported kits nor old card images.
+
+## Recover a private data partition
+
+Build the container with `make image`. To read a trusted RDB backup, run
+
+```sh
+mkdir -p build
+docker run --rm --network none --read-only --user "$(id -u):$(id -g)" \
+    --mount "type=bind,src=$PWD/build,dst=/out" \
+    --mount "type=bind,src=$ARCHIVE/images/backups/cd32/cd32.img,dst=/source.img,readonly" \
+    --entrypoint python amirebound:local recover.py /source.img /out/recovered
+```
+
+Set `ARCHIVE` to the private archive root on the Docker host first. The default partition is `flash2`. Use `--partition NAME` for another FFS partition. Recovery needs a fresh destination and space for the unpacked data plus a metadata sidecar for every entry. It writes `data/` and `inventory.jsonl`. Each file has a path, byte count and SHA-256. Recognised WHDLoad slave headers supply memory sizes in bytes, chipset flags and available title and Kickstart information. The version field is the required WHDLoad interface version. Negative expansion memory is optional. Check the release documentation for accelerator and FPU compatibility.
+
+## WHDLoad
+
+For `make install`, set `WHDLOAD` to an absolute directory containing [WHDLoad_dev.lha](https://www.whdload.de/) and optionally a `Kickstarts/` directory with licensed ROMs and their matching `.RTB` files. Pin and verify these private inputs separately. The installer adds WHDLoad, WHDLoadCD32, WHDInfo, DIC, RawDIC and Patcher to C, installs ROM pairs in Devs/Kickstarts and directs saves to `flash2:Saves`. Include a Saves drawer in your data tree and back it up before replacing a card.
+
+```sh
+make install PROFILE=a600-furia WHDLOAD="$PWD/build/runtime" \
+    DATA="$PWD/build/selection" OUTPUT="$PWD/build/a600-card" SIZE_MIB=2048
+```
+
+Copy complete selected install directories, their drawer icons and sidecars into the selection. Use Workbench's Show All Files for drawers without icons. Keep archived originals separate from updates and test both profiles before deploying.

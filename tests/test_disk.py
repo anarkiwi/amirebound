@@ -2,7 +2,7 @@
 
 import pytest
 from amitools.fs.ADFSVolume import ADFSVolume
-from amitools.fs.DosType import DOS3
+from amitools.fs.DosType import DOS3, DOS7
 from amitools.fs.FSError import FSError
 from amitools.fs.FSString import FSString
 from amitools.fs.blkdev.RawBlockDevice import RawBlockDevice
@@ -11,8 +11,9 @@ from amitools.fs.rdb.RDisk import RDisk
 from disk import create_disk
 
 
-def test_disk(tmp_path):
-    """The first partition holds the boot tree and second holds empty FFS."""
+@pytest.mark.parametrize("with_data", [False, True])
+def test_disk(tmp_path, with_data):
+    """The first partition holds the boot tree and the second may contain a collection."""
     source = tmp_path / "System"
     scripts = source / "S"
     scripts.mkdir(parents=True)
@@ -21,7 +22,15 @@ def test_disk(tmp_path):
         "-s--rwed 2023-01-01 00:00:00.00 boot\n", encoding="utf-8"
     )
     output = tmp_path / "disk.img"
-    create_disk(source, output, 512)
+    data = tmp_path / "collection" if with_data else None
+    title = "Games/Long name exceeding the DOS3 filename limit.slave"
+    if data:
+        (data / "Games").mkdir(parents=True)
+        (data / title).write_bytes(b"slave")
+        (data / (title + ".uaem")).write_text(
+            "-s--rwed 2023-01-01 00:00:00.00 demo\n", encoding="utf-8"
+        )
+    create_disk(source, output, 512, data=data)
     assert output.stat().st_size == 512 * 1024**2
     raw = RawBlockDevice(str(output), read_only=True)
     raw.open()
@@ -36,9 +45,14 @@ def test_disk(tmp_path):
             volume = ADFSVolume(device)
             volume.open()
             assert volume.name.get_unicode() == name
-            assert volume.boot.dos_type == DOS3
+            assert volume.boot.dos_type == (DOS7 if i and data else DOS3)
             assert device.block_bytes == 4096
-            if i:
+            if i and data:
+                slave = volume.get_path_name(FSString(title))
+                assert slave.get_file_data() == b"slave"
+                assert slave.get_meta_info().get_protect_str() == "-s--rwed"
+                assert not volume.get_path_name(FSString(title + ".uaem"))
+            elif i:
                 assert not volume.get_root_dir().get_entries()
             else:
                 script = volume.get_path_name(FSString("s/startup-sequence"))
