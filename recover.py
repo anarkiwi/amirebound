@@ -14,6 +14,23 @@ from amitools.fs.blkdev.BlkDevFactory import BlkDevFactory
 from tqdm import tqdm
 
 
+def _string(header, start):
+    end = header.find(b"\0", start)
+    return header[start:end].decode("latin1") if 0 < start < end else None
+
+
+def _kickstarts(header):
+    """Decode the CRC and relative pointer table defined by WHDLoad 16.1."""
+    position = struct.unpack_from(">H", header, 42)[0]
+    while 0 < position <= len(header) - 4:
+        crc, start = struct.unpack_from(">HH", header, position)
+        if not crc:
+            break
+        if name := _string(header, start):
+            yield {"name": name, "crc16": crc}
+        position += 4
+
+
 def slave_header(data):
     """Decode the versioned fields of WHDLoad's Include/whdload.i."""
     offset = data.find(b"\x70\xff\x4e\x75WHDLOADS")
@@ -40,9 +57,10 @@ def slave_header(data):
     ):
         if version >= minimum and len(header) >= pos + 2:
             start = struct.unpack_from(">H", header, pos)[0]
-            end = header.find(b"\0", start)
-            if 0 < start < end:
-                result[key] = header[start:end].decode("latin1")
+            if key == "kickstart" and header[48:50] == b"\xff\xff":
+                result["kickstart_options"] = list(_kickstarts(header))
+            elif value := _string(header, start):
+                result[key] = value
     return result
 
 

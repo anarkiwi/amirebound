@@ -71,3 +71,14 @@ def test_missing_partition(tmp_path):
     with pytest.raises(OSError, match="partition"):
         recover(image, tmp_path / "failed", "missing")
     assert set(tmp_path.iterdir()) == {image, system}
+
+
+def test_kickstart_options():
+    header = struct.pack(">4s8sH28xH4xH", b"\x70\xffNu", b"WHDLOADS", 16, 50, 65535)
+    options = struct.pack(">5H", 40949, 60, 30163, 72, 0)
+    result = slave_header(header + options + b"40068.a1200\x0040068.a4000\x00")
+    assert "kickstart" not in result
+    assert result["kickstart_options"] == [
+        {"name": "40068.a1200", "crc16": 40949},
+        {"name": "40068.a4000", "crc16": 30163},
+    ]
