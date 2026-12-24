@@ -2,5 +2,7 @@
 extension-pkg-allow-list = ["lzhlib"]
 [tool.pylint.messages_control]
 disable = ["missing-function-docstring", "missing-class-docstring"]
+[tool.pylint.typecheck]
+generated-members = ["mp\\..*"]
 [tool.coverage.run]
 omit = ["tests/*"]

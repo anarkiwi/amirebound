@@ -30,6 +30,7 @@ INSTALLERS = (
     "software/libraries/amissl/AmiSSL-6.2-OS3.lha",
     "software/applications/ibrowse/IBrowse3.1-OS3.lha",
 )
+FAST_SOFTIEEE = Path(__file__).with_name("softieee.library")
 CPU = ("68060.library", "680x0.library", "mmu.library", "softieee.library")
 PROFILES = {
     "a600-furia": (*BASE, FURIA, "roms/a600/3.2.1/ks-321-600-uae.bin"),
@@ -125,7 +126,13 @@ def accessories(archive, kit, profile):
         write(overlay, name, config.encode("ascii"))
 
 
-def prepare(archive, profile, destination, whdload=None):
+class Options(NamedTuple):
+    data: Path | None = None
+    whdload: Path | None = None
+    softieee: Path | None = None
+
+
+def prepare(archive, profile, destination, options=Options()):
     if destination.exists():
         raise FileExistsError(destination)
     machine = profile.split("-")[0]
@@ -134,8 +141,11 @@ def prepare(archive, profile, destination, whdload=None):
         kit.mkdir(mode=0o700)
         prepare_media(archive, kit, machine)
         accessories(archive, kit, profile)
-        if whdload is not None:
-            install_whdload(whdload, kit / "overlay")
+        if options.whdload is not None:
+            install_whdload(options.whdload, kit / "overlay")
+        if options.softieee is not None:
+            vendor = kit / "overlay/Libs/softieee.library"
+            vendor.write_bytes(options.softieee.read_bytes())
         shutil.copyfile(archive / PROFILES[profile][-1], kit / "kickstart.rom")
         kit.rename(destination)
 
@@ -161,29 +171,24 @@ def install_whdload(source, overlay):
             write(overlay, "Devs/Kickstarts/" + path.name, path.read_bytes())
 
 
-class Collection(NamedTuple):
-    data: Path | None = None
-    whdload: Path | None = None
-
-
-def build_image(archive, profile, output, size_mib, *, collection=Collection()):
+def build_image(archive, profile, output, size_mib, *, options=Options()):
     """Stage privately and publish only a complete disk image."""
-    if collection.whdload is not None and (
-        collection.data is None or not (collection.data / "Saves").is_dir()
+    if options.whdload is not None and (
+        options.data is None or not (options.data / "Saves").is_dir()
     ):
         raise ValueError("WHDLoad requires a Saves drawer in the data directory")
     if output.exists():
         raise FileExistsError(output)
     with tempfile.TemporaryDirectory() as tmp:
         kit = Path(tmp) / "kit"
-        prepare(archive, profile, kit, collection.whdload)
+        prepare(archive, profile, kit, options)
         system = kit / "system"
         machine = profile.split("-")[0]
         install_os(kit, system, machine)
         verify_system(archive / BASE[1], system, machine)
         if machine == "cd32":
             install_extras(kit, system)
-        create_disk(system, output, size_mib, kit / "overlay", collection.data)
+        create_disk(system, output, size_mib, kit / "overlay", options.data)
 
 
 def main(args=None):
@@ -199,6 +204,12 @@ def main(args=None):
             command.add_argument("--size-mib", type=int, required=True)
         if action != "check":
             command.add_argument("destination", type=Path)
+            command.add_argument(
+                "--fast-softieee",
+                action="store_const",
+                const=FAST_SOFTIEEE,
+                help="replace the vendor softieee.library with the bundled one",
+            )
     pack = actions.add_parser("pack")
     pack.add_argument("source", type=Path)
     pack.add_argument("output", type=Path)
@@ -211,6 +222,9 @@ def main(args=None):
             parser.error("expected an installed system with S/Startup-Sequence")
         create_disk(opts.source, opts.output, opts.size_mib, opts.overlay, opts.data)
     else:
+        if opts.action != "check" and opts.fast_softieee:
+            if SOFTIEEE not in PROFILES[opts.profile]:
+                parser.error("--fast-softieee needs a profile with SoftIEEE")
         verify(opts.archive, opts.profile)
         if opts.action == "install":
             build_image(
@@ -218,10 +232,15 @@ def main(args=None):
                 opts.profile,
                 opts.destination,
                 opts.size_mib,
-                collection=Collection(opts.data, opts.whdload),
+                options=Options(opts.data, opts.whdload, opts.fast_softieee),
             )
         elif opts.action == "prepare":
-            prepare(opts.archive, opts.profile, opts.destination)
+            prepare(
+                opts.archive,
+                opts.profile,
+                opts.destination,
+                Options(softieee=opts.fast_softieee),
+            )
 
 
 if __name__ == "__main__":

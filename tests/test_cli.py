@@ -107,5 +107,29 @@ def test_missing_saves(tmp_path):
             "a600-furia",
             tmp_path / "card.img",
             1024,
-            collection=app.Collection(tmp_path, tmp_path),
+            options=app.Options(tmp_path, tmp_path),
         )
+
+
+def test_fast_softieee(tmp_path):
+    archive, kit = tmp_path / "archive", tmp_path / "kit"
+    library = tmp_path / "softieee.library"
+    library.write_bytes(b"clean room")
+    lines = []
+    for name in app.PROFILES["cd32-tf360"]:
+        app.write(archive, name, b"input")
+        lines.append(f"{hashlib.sha256(b'input').hexdigest()}  {name}\n")
+    app.write(archive, "manifests/inputs.sha256", "".join(lines).encode())
+
+    def vendor(_, staged, __):
+        app.write(staged, "overlay/Libs/softieee.library", b"vendor")
+
+    with patch("amirebound.prepare_media"), patch(
+        "amirebound.accessories", vendor
+    ), patch("amirebound.FAST_SOFTIEEE", library):
+        args = ["--archive", str(archive), "--fast-softieee"]
+        app.main(["prepare", "cd32-tf360", str(kit), *args])
+        with pytest.raises(SystemExit):
+            app.main(["prepare", "a600-furia", str(tmp_path / "other"), *args])
+    installed = kit / "overlay/Libs/softieee.library"
+    assert installed.read_bytes() == b"clean room"
