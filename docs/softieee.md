@@ -48,6 +48,21 @@ These are median 68k instructions per library call against softieee.library 40.7
 
 Packed decimal output is slower than in 40.7.
 
+A trapped instruction also pays for the SoftIEEE exception handler, which this library does not change. The next table compares the time of whole trapped instructions with extended operands in FS-UAE. The emulator is not cycle accurate, so treat the ratios as estimates for real hardware.
+
+| Instruction | Speedup |
+|---|--:|
+| `fadd` | 1.1 |
+| `fcmp` | 1.1 |
+| `fintrz` | 1.1 |
+| `fmul` | 1.2 |
+| `fsqrt` | 1.4 |
+| `fdiv` | 1.5 |
+| `fmove.s` to memory | 1.5 |
+| `fsin` | 1.9 |
+
+The library has not been timed on a physical 68LC060. FS-UAE 3.1.66 builds the wrong stack frame for the 68060 floating-point disabled exception. It stacks the faulting PC in place of the next PC and changes `(An)+` and `-(An)` registers too early. Unpatched, it can hang FPU programs with either library.
+
 ## Differences from 40.7
 
 - Results that 40.7 rounds or flags incorrectly follow the Motorola manuals. Examples are inexact flags on integer rounding, directed rounding on overflow, and power and logarithms near difficult arguments.
