@@ -7,7 +7,11 @@ RUN = docker run --rm --network none --read-only --user "$$(id -u):$$(id -g)" --
 INPUT = --mount "type=bind,src=$(ARCHIVE),dst=/archive,readonly"
 OUT = --mount "type=bind,src=$(OUTPUT),dst=/out"
 
-.PHONY: image check prepare pack test
+.PHONY: install image check prepare pack test
+install: image
+	mkdir -p "$(OUTPUT)"
+	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB)
+
 image:
 	docker build -t $(IMAGE) .
 
