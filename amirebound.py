@@ -18,12 +18,27 @@ BASE = ("os/3.2/AmigaOS-3.2-full.lha", "os/3.2/AmigaOS-3.2.3.lha")
 FURIA = "hardware/furia/ft_140304.lha"
 SLIP = "software/network/slip/tf3xxx_slip.zip"
 KEY = "licenses/ibrowse/IBrowse25Key"
-INSTALLERS = (
-    "software/network/roadshow/Roadshow-reg.lha",
-    "software/libraries/mui/MUI-5.0-20210831-os3.lha",
-    "software/libraries/amissl/AmiSSL-5.8-OS3.lha",
-    "software/applications/ibrowse/IBrowse2.5.8-020+.lha",
-)
+ROADSHOW = "software/network/roadshow/Roadshow.lha"
+MMULIB = "software/system/mmulib/MMULib.lha"
+SOFTIEEE = "software/system/softieee/SoftIEEE.lha"
+INSTALLERS = {
+    "cd32-tf360": (
+        "software/network/roadshow/Roadshow-reg.lha",
+        "software/libraries/amissl/AmiSSL-5.8-OS3.lha",
+        "software/applications/ibrowse/IBrowse2.5.8-020+.lha",
+    ),
+    "cd32-tf360-updated": (
+        ROADSHOW,
+        "software/libraries/amissl/AmiSSL-v5-OS3.lha",
+        "software/applications/ibrowse/IBrowse2.5.9-020+.lha",
+    ),
+    "cd32-tf360-ibrowse3": (
+        ROADSHOW,
+        "software/libraries/amissl/AmiSSL-6.2-OS3.lha",
+        "software/applications/ibrowse/IBrowse3.1-OS3.lha",
+    ),
+}
+MUI = "software/libraries/mui/MUI-5.0-20210831-os3.lha"
 RECOVERED = "recovered/cd32-tf360/"
 CPU = (
     "Libs/68060.library",
@@ -34,14 +49,22 @@ CPU = (
 )
 PROFILES = {
     "a600-furia": (*BASE, FURIA, "roms/a600/3.2.1/ks-321-600-uae.bin"),
-    "cd32-tf360": (
-        *BASE,
-        SLIP,
-        KEY,
-        *INSTALLERS,
-        *(RECOVERED + p for p in CPU),
-        "roms/cd32/3.2/ks-32-cd32-uae.bin",
-    ),
+    **{
+        profile: (
+            *BASE,
+            SLIP,
+            KEY,
+            MUI,
+            *packages,
+            *(
+                (MMULIB, SOFTIEEE)
+                if ROADSHOW in packages
+                else tuple(RECOVERED + p for p in CPU)
+            ),
+            "roms/cd32/3.2/ks-32-cd32-uae.bin",
+        )
+        for profile, packages in INSTALLERS.items()
+    },
 }
 NETWORK = {
     "Devs/NetInterfaces/Slip": "interface=Slip\ndevice=slip.device\nunit=0\n"
@@ -85,6 +108,9 @@ def write(root, name, content):
 def extract_installer(source, destination):
     with source.open("rb") as stream:
         package = lhafile.Lhafile(stream)
+        if source.name == Path(ROADSHOW).name:
+            inner = io.BytesIO(package.read("Roadshow-1.15.lha"))
+            package = lhafile.Lhafile(inner)
         for name in package.namelist():
             if name.startswith("/") or ".." in Path(name).parts or ":" in name:
                 raise ValueError(f"unsafe member: {name}")
@@ -92,16 +118,29 @@ def extract_installer(source, destination):
                 write(destination, name, package.read(name))
 
 
-def accessories(archive, kit, machine):
+def cpu_files(archive, overlay, updated):
+    if not updated:
+        for name in CPU:
+            write(overlay, name, (archive / RECOVERED / name).read_bytes())
+        return
+    with (archive / MMULIB).open("rb") as stream:
+        package = lhafile.Lhafile(stream)
+        for name in CPU:
+            if name.startswith("Libs/"):
+                write(overlay, name, package.read("MMULib/" + name))
+    with (archive / SOFTIEEE).open("rb") as stream:
+        write(overlay, "SoftIEEE", lhafile.Lhafile(stream).read("SoftIEEE/SoftIEEE"))
+
+
+def accessories(archive, kit, profile):
     overlay = kit / "overlay"
-    if machine == "a600":
+    if profile == "a600-furia":
         with (archive / FURIA).open("rb") as stream:
             write(overlay, "C/FuriaTune", lhafile.Lhafile(stream).read("furiatune"))
         return
-    for name in tqdm(INSTALLERS, desc="Installers"):
+    for name in tqdm((MUI, *INSTALLERS[profile]), desc="Installers"):
         extract_installer(archive / name, kit / "installers")
-    for name in CPU:
-        write(overlay, name, (archive / RECOVERED / name).read_bytes())
+    cpu_files(archive, overlay, MMULIB in PROFILES[profile])
     write(overlay, "IBrowse/IBrowse25Key", (archive / KEY).read_bytes())
     with zipfile.ZipFile(archive / SLIP) as package:
         nested = io.BytesIO(package.read("amiga/cslip-sana2.lha"))
@@ -122,7 +161,7 @@ def prepare(archive, profile, destination):
         kit = Path(tmp) / "kit"
         kit.mkdir(mode=0o700)
         prepare_media(archive, kit, machine)
-        accessories(archive, kit, machine)
+        accessories(archive, kit, profile)
         shutil.copyfile(archive / PROFILES[profile][-1], kit / "kickstart.rom")
         kit.rename(destination)
 
