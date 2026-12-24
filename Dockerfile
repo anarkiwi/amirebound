@@ -8,12 +8,28 @@ WORKDIR /app
 RUN --mount=type=bind,from=wheels,source=/wheels,target=/wheels pip install --no-cache-dir --no-index /wheels/*.whl
 ENV PYTHONDONTWRITEBYTECODE=1
 
+FROM debian:trixie-slim AS m68k
+RUN apt-get update && apt-get install -y --no-install-recommends gcc-m68k-linux-gnu libc6-dev-m68k-cross python3-mpmath && rm -rf /var/lib/apt/lists/*
+COPY softieee /src
+RUN /src/build.sh /elf
+
+FROM runtime AS softieee-build
+COPY softieee/hunk.py .
+COPY --from=m68k /elf /elf
+RUN mkdir /softieee && python hunk.py /elf/softieee.elf /softieee/softieee.library && python hunk.py /elf/driver.elf /softieee/driver
+
+FROM scratch AS softieee
+COPY --from=softieee-build /softieee /
+
 FROM runtime AS test
 COPY requirements-test.txt .
 RUN pip install --no-cache-dir -r requirements-test.txt
 COPY . .
-CMD ["sh", "-ec", "black --check . && pylint *.py tests && pysayme check --behaviour && python -m pytest -n auto --dist=worksteal --cov=. --cov-fail-under=86"]
+COPY --from=softieee / /softieee
+ENV SOFTIEEE_BUILD=/softieee
+CMD ["sh", "-ec", "clang-format --dry-run --Werror softieee/*.c && black --check . && pylint *.py softieee tests && pysayme check --behaviour && python -m pytest -n auto --dist=worksteal --cov=. --cov-fail-under=86"]
 
 FROM runtime AS app
 COPY *.py .
+COPY --from=softieee /softieee.library .
 ENTRYPOINT ["python", "amirebound.py"]

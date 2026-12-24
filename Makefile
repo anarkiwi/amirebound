@@ -17,10 +17,14 @@ WHD_MOUNT = --mount "type=bind,src=$(WHDLOAD),dst=/whdload,readonly"
 WHD_ARG = --whdload /whdload
 endif
 
-.PHONY: install image check prepare pack test
+ifneq ($(strip $(FAST_SOFTIEEE)),)
+CPU_ARG = --fast-softieee
+endif
+
+.PHONY: install image check prepare pack softieee test
 install: image
 	mkdir -p "$(OUTPUT)"
-	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(DATA_MOUNT) $(WHD_MOUNT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) $(WHD_ARG)
+	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(DATA_MOUNT) $(WHD_MOUNT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) $(WHD_ARG) $(CPU_ARG)
 
 image:
 	docker build -t $(IMAGE) .
@@ -30,10 +34,13 @@ check: image
 
 prepare: image
 	mkdir -p "$(OUTPUT)"
-	$(RUN) $(INPUT) $(OUT) $(IMAGE) prepare $(PROFILE) /out/$(PROFILE)
+	$(RUN) $(INPUT) $(OUT) $(IMAGE) prepare $(PROFILE) /out/$(PROFILE) $(CPU_ARG)
 
 pack: image
 	$(RUN) $(OUT) $(DATA_MOUNT) $(IMAGE) pack /out/$(PROFILE)/system /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) --overlay /out/$(PROFILE)/overlay
+
+softieee:
+	docker build --target softieee --output "$(OUTPUT)/softieee" .
 
 test:
 	docker build --target test -t amirebound:test .
