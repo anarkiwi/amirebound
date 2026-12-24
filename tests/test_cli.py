@@ -45,12 +45,11 @@ def test_kit(tmp_path, profile):
             assert (kit / "overlay/Devs/Internet/routes").read_text(
                 "ascii"
             ) == "default 192.168.240.1\n"
-            if profile != "cd32-tf360":
-                assert (
-                    kit / "overlay/Libs/softieee.library"
-                ).read_bytes() == b"MMULib/Libs/softieee.library"
-                assert (kit / "overlay/SoftIEEE").read_bytes() == b"SoftIEEE/SoftIEEE"
-                lha.return_value.read.assert_any_call("Roadshow-1.15.lha")
+            assert (
+                kit / "overlay/Libs/softieee.library"
+            ).read_bytes() == b"MMULib/Libs/softieee.library"
+            assert (kit / "overlay/SoftIEEE").read_bytes() == b"SoftIEEE/SoftIEEE"
+            lha.return_value.read.assert_any_call("Roadshow-1.15.lha")
             assert len(list((kit / "installers").glob("*/Install"))) == 4
         with pytest.raises(FileExistsError):
             app.main(args)

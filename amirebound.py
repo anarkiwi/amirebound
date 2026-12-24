@@ -12,6 +12,8 @@ import lhafile
 from tqdm import tqdm
 
 from disk import create_disk
+from install import install_os, verify_system
+from extras import install_extras
 from media import prepare_media
 
 BASE = ("os/3.2/AmigaOS-3.2-full.lha", "os/3.2/AmigaOS-3.2.3.lha")
@@ -21,50 +23,24 @@ KEY = "licenses/ibrowse/IBrowse25Key"
 ROADSHOW = "software/network/roadshow/Roadshow.lha"
 MMULIB = "software/system/mmulib/MMULib.lha"
 SOFTIEEE = "software/system/softieee/SoftIEEE.lha"
-INSTALLERS = {
-    "cd32-tf360": (
-        "software/network/roadshow/Roadshow-reg.lha",
-        "software/libraries/amissl/AmiSSL-5.8-OS3.lha",
-        "software/applications/ibrowse/IBrowse2.5.8-020+.lha",
-    ),
-    "cd32-tf360-updated": (
-        ROADSHOW,
-        "software/libraries/amissl/AmiSSL-v5-OS3.lha",
-        "software/applications/ibrowse/IBrowse2.5.9-020+.lha",
-    ),
-    "cd32-tf360-ibrowse3": (
-        ROADSHOW,
-        "software/libraries/amissl/AmiSSL-6.2-OS3.lha",
-        "software/applications/ibrowse/IBrowse3.1-OS3.lha",
-    ),
-}
-MUI = "software/libraries/mui/MUI-5.0-20210831-os3.lha"
-RECOVERED = "recovered/cd32-tf360/"
-CPU = (
-    "Libs/68060.library",
-    "Libs/680x0.library",
-    "Libs/mmu.library",
-    "Libs/softieee.library",
-    "SoftIEEE",
+INSTALLERS = (
+    "software/libraries/mui/MUI-5.0-20210831-os3.lha",
+    ROADSHOW,
+    "software/libraries/amissl/AmiSSL-6.2-OS3.lha",
+    "software/applications/ibrowse/IBrowse3.1-OS3.lha",
 )
+CPU = ("68060.library", "680x0.library", "mmu.library", "softieee.library")
 PROFILES = {
     "a600-furia": (*BASE, FURIA, "roms/a600/3.2.1/ks-321-600-uae.bin"),
-    **{
-        profile: (
-            *BASE,
-            SLIP,
-            KEY,
-            MUI,
-            *packages,
-            *(
-                (MMULIB, SOFTIEEE)
-                if ROADSHOW in packages
-                else tuple(RECOVERED + p for p in CPU)
-            ),
-            "roms/cd32/3.2/ks-32-cd32-uae.bin",
-        )
-        for profile, packages in INSTALLERS.items()
-    },
+    "cd32-tf360": (
+        *BASE,
+        SLIP,
+        KEY,
+        *INSTALLERS,
+        MMULIB,
+        SOFTIEEE,
+        "roms/cd32/3.2/ks-32-cd32-uae.bin",
+    ),
 }
 NETWORK = {
     "Devs/NetInterfaces/Slip": "interface=Slip\ndevice=slip.device\nunit=0\n"
@@ -118,16 +94,11 @@ def extract_installer(source, destination):
                 write(destination, name, package.read(name))
 
 
-def cpu_files(archive, overlay, updated):
-    if not updated:
-        for name in CPU:
-            write(overlay, name, (archive / RECOVERED / name).read_bytes())
-        return
+def cpu_files(archive, overlay):
     with (archive / MMULIB).open("rb") as stream:
         package = lhafile.Lhafile(stream)
         for name in CPU:
-            if name.startswith("Libs/"):
-                write(overlay, name, package.read("MMULib/" + name))
+            write(overlay / "Libs", name, package.read("MMULib/Libs/" + name))
     with (archive / SOFTIEEE).open("rb") as stream:
         write(overlay, "SoftIEEE", lhafile.Lhafile(stream).read("SoftIEEE/SoftIEEE"))
 
@@ -138,9 +109,9 @@ def accessories(archive, kit, profile):
         with (archive / FURIA).open("rb") as stream:
             write(overlay, "C/FuriaTune", lhafile.Lhafile(stream).read("furiatune"))
         return
-    for name in tqdm((MUI, *INSTALLERS[profile]), desc="Installers"):
+    for name in tqdm(INSTALLERS, desc="Installers"):
         extract_installer(archive / name, kit / "installers")
-    cpu_files(archive, overlay, MMULIB in PROFILES[profile])
+    cpu_files(archive, overlay)
     write(overlay, "IBrowse/IBrowse25Key", (archive / KEY).read_bytes())
     with zipfile.ZipFile(archive / SLIP) as package:
         nested = io.BytesIO(package.read("amiga/cslip-sana2.lha"))
@@ -166,14 +137,32 @@ def prepare(archive, profile, destination):
         kit.rename(destination)
 
 
+def build_image(archive, profile, output, size_mib):
+    """Stage privately and publish only a complete disk image."""
+    if output.exists():
+        raise FileExistsError(output)
+    with tempfile.TemporaryDirectory() as tmp:
+        kit = Path(tmp) / "kit"
+        prepare(archive, profile, kit)
+        system = kit / "system"
+        machine = profile.split("-")[0]
+        install_os(kit, system, machine)
+        verify_system(archive / BASE[1], system, machine)
+        if machine == "cd32":
+            install_extras(kit, system)
+        create_disk(system, output, size_mib, kit / "overlay")
+
+
 def main(args=None):
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
-    for action in ("check", "prepare"):
+    for action in ("check", "prepare", "install"):
         command = actions.add_parser(action)
         command.add_argument("profile", choices=PROFILES)
         command.add_argument("--archive", type=Path, default=Path("/archive"))
-        if action == "prepare":
+        if action == "install":
+            command.add_argument("--size-mib", type=int, required=True)
+        if action != "check":
             command.add_argument("destination", type=Path)
     pack = actions.add_parser("pack")
     pack.add_argument("source", type=Path)
@@ -187,7 +176,9 @@ def main(args=None):
         create_disk(opts.source, opts.output, opts.size_mib, opts.overlay)
     else:
         verify(opts.archive, opts.profile)
-        if opts.action == "prepare":
+        if opts.action == "install":
+            build_image(opts.archive, opts.profile, opts.destination, opts.size_mib)
+        elif opts.action == "prepare":
             prepare(opts.archive, opts.profile, opts.destination)
 
 

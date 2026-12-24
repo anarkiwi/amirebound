@@ -1,60 +1,47 @@
-# Preparing a flash card image
+# Building flash images
 
-## Inputs
+Use Docker with BuildKit and GNU Make on Linux. The Docker host needs access to the private archive and output directory. Runtime containers use the current UID and GID plus group 3001. No physical device is required.
 
-Use Docker with BuildKit and GNU Make. The Docker daemon must have access to the archive and output paths. The container runs as the current user with supplementary group 3001. The default output directory is the ignored `build/` directory.
+## Install
 
-Keep the archive outside the checkout. The Docker build context includes only code, tests and dependency configuration. Runtime preparation mounts the archive read-only and disables networking. Protect the output like the archive. It contains licensed software, ROMs and potentially a personal key.
+```sh
+make install PROFILE=a600-furia
+make install PROFILE=cd32-tf360
+```
 
-The profile paths in [amirebound.py](../amirebound.py) are relative to the archive root. The private `manifests/inputs.sha256` lists SHA-256 digests and relative names in sha256sum format. Make a new manifest only from trusted originals. For example, in a private archive with the same layout, run the following once from its root.
+Choose an integer `SIZE_MIB` that fits your card. Each build creates a new sparse file named after its profile. Output needs hard-link support. Set `OUTPUT` to a fresh absolute directory to repeat a build. The default is the ignored `build/` directory in the checkout.
+
+The first MiB contains the RDB. The bootable `flash` partition occupies 304 MiB. The remainder is `flash2`. Both use DOS3 FFS with 4096-byte blocks. The default 1024 MiB image leaves unused space on larger cards.
+
+## Private inputs
+
+Keep the archive outside the checkout. The [profile definitions](../amirebound.py) use paths relative to `ARCHIVE`, which defaults to `/synology/scratch-archive/retro/commodore/amiga`. The archive is mounted read-only, networking is disabled during installation and temporary files live in memory. The images contain licensed material and the CD32 image includes the personal IBrowse key.
+
+Run `make check PROFILE=cd32-tf360` or `make check PROFILE=a600-furia` to verify input SHA-256 digests without installing. For a new archive only, generate the manifest once from trusted originals in the archive root.
 
 ```sh
 mkdir -p manifests
-find hardware licenses os recovered roms software -type f -exec sha256sum {} + > manifests/inputs.sha256
+find hardware licenses os roms software -type f -exec sha256sum {} + > manifests/inputs.sha256
 ```
 
-## Prepare
+## Installation choices
 
-```sh
-make prepare PROFILE=a600-furia
-make prepare PROFILE=cd32-tf360
-```
+The Python installer reads the licensed 3.2 CD and applies the cumulative 3.2.3 update directly. It uses the distribution disks to assemble the English PAL hard-drive installation, including GlowIcons, the hard-drive startup scripts, compressed updates, PAL monitor and machine-specific ROM modules. It preserves Amiga file protection using FS-UAE sidecars while staging. With the existing physical ROMs, loading updated modules can cause an extra startup reset.
 
-Each command checks the selected profile and creates a new kit. To rebuild, choose a fresh `OUTPUT` directory or move the previous kit aside. Backups and games are never build inputs.
+The installer checks Workbench files and the selected ROM modules against the publisher's InstallCheck manifests before adding profile software. It checks the PAL driver in its active location and excludes the temporary editor backup `T/ed-backup`. The distribution MD5 records are compatibility checks. The private SHA-256 manifest pins the input archives.
 
-### CD32 package selection
+The A600 uses the CPU libraries on the 3.2 MMULibs disk. FuriaTune is available in C. The CD32 uses libraries from MMULib 47.12, including softieee.library 40.7, and the standalone SoftIEEE executable. SetPatch loads the CPU support. No duplicate SoftIEEE launch is added.
 
-Each profile uses its own kit and image filename. Use the same `PROFILE` for prepare and pack.
+The CD32 uses the full Roadshow 1.15 installer payload, MUI 5, AmiSSL 6.2 and IBrowse 3.1 with the non-FPU JavaScript library. [IBrowse key eligibility](https://www.ibrowse.info/download.php) depends on the original license tier. Copying a 2.5 key does not grant a license upgrade.
 
-- `cd32-tf360` uses the recovered CPU files and the original registered Roadshow installer.
-- `cd32-tf360-updated` uses the full installer nested in Roadshow 1.15, IBrowse 2.5.9 and AmiSSL 5.27.
-- `cd32-tf360-ibrowse3` selects IBrowse 3.1 with AmiSSL 6.2. Check [key eligibility](https://www.ibrowse.info/download.php) before relying on registration. Only the full 68K/PPC 2.5 license includes this major upgrade.
+The serial WiFi bridge must already be configured. Roadshow starts SLIP on serial unit 0 at 115200 baud, using 192.168.240.2/24, gateway 192.168.240.1 and DNS 8.8.8.8. No wireless credentials are stored in the profile.
 
-Both updated variants take the four libraries from MMULib 47.12 and the SoftIEEE program from the standalone package. This selects softieee.library 40.7, while the standalone package contains library 40.6. Keep profile choices separate during hardware testing.
+## Verification
 
-## Native installation
+Run the [offline FS-UAE boot check](../boot/README.md) with the private ROMs to capture the startup sequence.
 
-This step uses the supplied Amiga installers. It is currently interactive. Use a directory-backed Amiga emulator with Amiga file protection support. Keep the two machines' systems separate.
+Boot a copy of each image first. Confirm Workbench starts from flash, flash2 mounts and the system cold boots with the installed ROMs. On the physical CD32 check the Slip interface, gateway reachability, DNS, HTTPS and IBrowse registration. CI uses synthetic floppies and reads back files and protection flags from generated images.
 
-1. Create an empty `system` directory inside the kit and mount it as the writable Amiga volume `flash`. Use the kit's `kickstart.rom` as the main ROM. The CD32 file is a 512 KiB Kickstart, separate from the CD32 extended ROM. An emulator configured for full CD32 emulation may require the extended ROM separately.
-2. Boot `3.2/Install3.2.adf`, install the English system to `flash` and supply the requested disks from `3.2/`. Select the matching machine modules and CPU support. Use a 68020 for the Furia or a 68060 without a hardware FPU for the TF360.
-3. Cold boot the installed system. Allow at least 2 MiB free and run the English installer on `3.2.3/Update3.2.3.adf`. Supply disks from `3.2.3/`. Install the matching modules for disk-based ROM updates, then remove the disks and reboot. An extra boot can occur with older physical ROMs. The 3.2.3 update accepts 3.2 directly.
-4. For the CD32, mount `installers` separately. Run Install_Roadshow, Install-MUI, Install-AmiSSL and Install-IBrowse from their respective drawers. Install to the system volume with MUI, AmiSSL and IBrowse in its root. Use the registered Roadshow distribution and enable its network startup. Check that `S:User-Startup` executes `S:Network-Startup`. Keep only Slip active under `DEVS:NetInterfaces` once packed.
-5. Shut down the emulator. Preserve any Amiga metadata sidecars. The packer expects `system/S/Startup-Sequence` and supports FS-UAE `.uaem` metadata and a sibling `system.xdfmeta`.
+## Separate media and packing commands
 
-## Pack
-
-```sh
-make pack PROFILE=a600-furia SIZE_MIB=1024
-make pack PROFILE=cd32-tf360 SIZE_MIB=1024
-```
-
-Choose an integer size in MiB that fits the target medium. The example creates a 1 GiB image. A 1 MiB RDB area precedes the 304 MiB bootable `flash` partition. The remaining space becomes `flash2`. Both use DOS3 FFS with 4096-byte blocks. Output needs hard-link support and a new filename.
-
-Packing merges the kit's `overlay` on the Amiga filesystem without editing the source directory. The A600 gets C:FuriaTune. The CD32 gets the selected CPU libraries and SoftIEEE, the IBrowse key, the SLIP driver and network settings. The packer leaves SoftIEEE startup unchanged. The reference card had no explicit launch in either startup script.
-
-The CD32 expects a separately configured WiFi bridge on serial unit 0 at 115200 baud. SLIP uses 192.168.240.2/24, gateway 192.168.240.1 and DNS 8.8.8.8. Edit the private overlay before packing if the bridge differs.
-
-## Verify
-
-Boot a disposable copy of the output image first. Confirm Workbench starts from flash, flash2 mounts, CPU CHECKINSTALL succeeds and a cold reboot completes with the installed ROMs. For CD32 check the active Slip interface, gateway reachability, DNS resolution and IBrowse registration. Test the FPU-less configuration on hardware before relying on it. CI uses synthetic media and reads back files and protection flags from generated images. It does not run the licensed installers or boot hardware.
+`make prepare PROFILE=cd32-tf360` exports a private kit of ADFs, the emulation ROM, extracted installers and a profile overlay. To pack a custom system instead, place the installed directory under `build/cd32-tf360/system` with `S/Startup-Sequence`, then run `make pack PROFILE=cd32-tf360`. The packer applies the kit overlay in the image and supports FS-UAE `.uaem` metadata and an adjacent `system.xdfmeta`. The automated install uses neither previously exported kits nor old card images.
