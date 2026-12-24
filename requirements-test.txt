@@ -1,0 +1,6 @@
+black
+pylint
+pysayme==0.15.0
+pytest
+pytest-cov
+pytest-xdist
