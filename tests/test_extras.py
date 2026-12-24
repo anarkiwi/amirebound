@@ -69,3 +69,4 @@ def test_cd32_install(tmp_path):
     assert startup.endswith(b"S/User-Startup")
     assert startup.index(b"Assign MUI: SYS:MUI") < startup.index(b"MUI:PatchASL")
     assert b"Assign LIBS: AmiSSL:Libs ADD" in startup
+    assert b"Assign HELP: LOCALE:Help MUI:Docs\n" in startup

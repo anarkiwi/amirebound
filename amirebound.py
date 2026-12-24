@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import zipfile
 from pathlib import Path
+from typing import NamedTuple
 
 import lhafile
 from tqdm import tqdm
@@ -124,7 +125,7 @@ def accessories(archive, kit, profile):
         write(overlay, name, config.encode("ascii"))
 
 
-def prepare(archive, profile, destination):
+def prepare(archive, profile, destination, whdload=None):
     if destination.exists():
         raise FileExistsError(destination)
     machine = profile.split("-")[0]
@@ -133,24 +134,56 @@ def prepare(archive, profile, destination):
         kit.mkdir(mode=0o700)
         prepare_media(archive, kit, machine)
         accessories(archive, kit, profile)
+        if whdload is not None:
+            install_whdload(whdload, kit / "overlay")
         shutil.copyfile(archive / PROFILES[profile][-1], kit / "kickstart.rom")
         kit.rename(destination)
 
 
-def build_image(archive, profile, output, size_mib):
+def install_whdload(source, overlay):
+    """Install runtime commands and privately supplied Kickstart pairs."""
+    with (source / "WHDLoad_dev.lha").open("rb") as stream:
+        package = lhafile.Lhafile(stream)
+        for command in (
+            "WHDLoad",
+            "WHDLoadCD32",
+            "WHDInfo",
+            "DIC",
+            "RawDIC",
+            "Patcher",
+        ):
+            write(overlay, "C/" + command, package.read("WHDLoad/C/" + command))
+    write(overlay, "S/WHDLoad.prefs", b"SavePath=flash2:Saves\n")
+    for table in sorted((source / "Kickstarts").glob("kick*.RTB")):
+        for path in (table.with_suffix(""), table):
+            if path.is_symlink():
+                raise ValueError(path)
+            write(overlay, "Devs/Kickstarts/" + path.name, path.read_bytes())
+
+
+class Collection(NamedTuple):
+    data: Path | None = None
+    whdload: Path | None = None
+
+
+def build_image(archive, profile, output, size_mib, *, collection=Collection()):
     """Stage privately and publish only a complete disk image."""
+    if collection.whdload is not None and (
+        collection.data is None or not (collection.data / "Saves").is_dir()
+    ):
+        raise ValueError("WHDLoad requires a Saves drawer in the data directory")
     if output.exists():
         raise FileExistsError(output)
     with tempfile.TemporaryDirectory() as tmp:
         kit = Path(tmp) / "kit"
-        prepare(archive, profile, kit)
+        prepare(archive, profile, kit, collection.whdload)
         system = kit / "system"
         machine = profile.split("-")[0]
         install_os(kit, system, machine)
         verify_system(archive / BASE[1], system, machine)
         if machine == "cd32":
             install_extras(kit, system)
-        create_disk(system, output, size_mib, kit / "overlay")
+        create_disk(system, output, size_mib, kit / "overlay", collection.data)
 
 
 def main(args=None):
@@ -161,23 +194,32 @@ def main(args=None):
         command.add_argument("profile", choices=PROFILES)
         command.add_argument("--archive", type=Path, default=Path("/archive"))
         if action == "install":
+            command.add_argument("--data", type=Path)
+            command.add_argument("--whdload", type=Path)
             command.add_argument("--size-mib", type=int, required=True)
         if action != "check":
             command.add_argument("destination", type=Path)
     pack = actions.add_parser("pack")
     pack.add_argument("source", type=Path)
     pack.add_argument("output", type=Path)
+    pack.add_argument("--data", type=Path)
     pack.add_argument("--overlay", type=Path)
     pack.add_argument("--size-mib", type=int, required=True)
     opts = parser.parse_args(args)
     if opts.action == "pack":
         if not (opts.source / "S/Startup-Sequence").is_file():
             parser.error("expected an installed system with S/Startup-Sequence")
-        create_disk(opts.source, opts.output, opts.size_mib, opts.overlay)
+        create_disk(opts.source, opts.output, opts.size_mib, opts.overlay, opts.data)
     else:
         verify(opts.archive, opts.profile)
         if opts.action == "install":
-            build_image(opts.archive, opts.profile, opts.destination, opts.size_mib)
+            build_image(
+                opts.archive,
+                opts.profile,
+                opts.destination,
+                opts.size_mib,
+                collection=Collection(opts.data, opts.whdload),
+            )
         elif opts.action == "prepare":
             prepare(opts.archive, opts.profile, opts.destination)
 

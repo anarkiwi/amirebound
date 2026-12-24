@@ -7,10 +7,20 @@ RUN = docker run --rm --network none --read-only --user "$$(id -u):$$(id -g)" --
 INPUT = --mount "type=bind,src=$(ARCHIVE),dst=/archive,readonly"
 OUT = --mount "type=bind,src=$(OUTPUT),dst=/out"
 
+ifneq ($(strip $(DATA)),)
+DATA_MOUNT = --mount "type=bind,src=$(DATA),dst=/data,readonly"
+DATA_ARG = --data /data
+endif
+
+ifneq ($(strip $(WHDLOAD)),)
+WHD_MOUNT = --mount "type=bind,src=$(WHDLOAD),dst=/whdload,readonly"
+WHD_ARG = --whdload /whdload
+endif
+
 .PHONY: install image check prepare pack test
 install: image
 	mkdir -p "$(OUTPUT)"
-	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB)
+	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(DATA_MOUNT) $(WHD_MOUNT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) $(WHD_ARG)
 
 image:
 	docker build -t $(IMAGE) .
@@ -23,7 +33,7 @@ prepare: image
 	$(RUN) $(INPUT) $(OUT) $(IMAGE) prepare $(PROFILE) /out/$(PROFILE)
 
 pack: image
-	$(RUN) $(OUT) $(IMAGE) pack /out/$(PROFILE)/system /out/$(PROFILE).img --size-mib $(SIZE_MIB) --overlay /out/$(PROFILE)/overlay
+	$(RUN) $(OUT) $(DATA_MOUNT) $(IMAGE) pack /out/$(PROFILE)/system /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) --overlay /out/$(PROFILE)/overlay
 
 test:
 	docker build --target test -t amirebound:test .
