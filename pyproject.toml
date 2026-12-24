@@ -1,0 +1,6 @@
+[tool.pylint.main]
+extension-pkg-allow-list = ["lzhlib"]
+[tool.pylint.messages_control]
+disable = ["missing-function-docstring", "missing-class-docstring"]
+[tool.coverage.run]
+omit = ["tests/*"]

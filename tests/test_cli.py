@@ -1,0 +1,75 @@
+"""Exercise profile selection, integrity checks and publication."""
+
+import hashlib
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import pytest
+
+import amirebound as app
+
+
+@pytest.mark.parametrize("profile", ["a600-furia", "cd32-tf360"])
+def test_kit(tmp_path, profile):
+    archive = tmp_path / "archive"
+    lines = []
+    for name in app.PROFILES[profile]:
+        app.write(archive, name, name.encode())
+        if name == app.SLIP:
+            with ZipFile(archive / name, "w") as package:
+                package.writestr("amiga/cslip-sana2.lha", b"nested")
+        digest = hashlib.sha256((archive / name).read_bytes()).hexdigest()
+        lines.append(f"{digest}  {name}\n")
+    app.write(archive, "manifests/inputs.sha256", "".join(lines).encode())
+    kit = tmp_path / "kit"
+    args = ["prepare", profile, str(kit), "--archive", str(archive)]
+    with patch("amirebound.prepare_media") as stage, patch(
+        "amirebound.lhafile.Lhafile"
+    ) as lha:
+        lha.return_value.namelist.side_effect = [[f"{n}/Install"] for n in range(4)]
+        lha.return_value.read.side_effect = lambda name: name.encode()
+        app.main(args)
+        assert stage.call_args.args[2] == profile.split("-")[0]
+        assert (kit / "kickstart.rom").read_bytes().endswith(b"-uae.bin")
+        if profile == "a600-furia":
+            assert (kit / "overlay/C/FuriaTune").read_bytes() == b"furiatune"
+            assert not (kit / "overlay/Devs").exists()
+            assert not (kit / "installers").exists()
+        else:
+            assert (
+                kit / "overlay/Devs/Networks/slip.device"
+            ).read_bytes() == b"slip/slip.device"
+            assert (
+                kit / "overlay/IBrowse/IBrowse25Key"
+            ).read_bytes() == app.KEY.encode()
+            assert (kit / "overlay/Devs/Internet/routes").read_text(
+                "ascii"
+            ) == "default 192.168.240.1\n"
+            assert len(list((kit / "installers").glob("*/Install"))) == 4
+        with pytest.raises(FileExistsError):
+            app.main(args)
+    (archive / app.BASE[0]).unlink()
+    (archive / app.BASE[1]).write_bytes(b"broken")
+    with pytest.raises(ValueError, match="(?s)missing: .*checksum mismatch"):
+        app.verify(archive, profile)
+
+
+def test_traversal(tmp_path):
+    package = tmp_path / "test.lha"
+    package.touch()
+    with patch("amirebound.lhafile.Lhafile") as reader:
+        reader.return_value.namelist.return_value = ["../evil"]
+        with pytest.raises(ValueError, match="unsafe"):
+            app.extract_installer(package, tmp_path / "kit")
+
+
+def test_pack(tmp_path):
+    system = tmp_path / "sys"
+    image = tmp_path / "disk.img"
+    args = ["pack", str(system), str(image), "--size-mib", "512"]
+    with pytest.raises(SystemExit):
+        app.main(args)
+    app.write(system, "S/Startup-Sequence", b"LoadWB\n")
+    app.main(args)
+    with image.open("rb") as disk:
+        assert disk.read(4) == b"RDSK"
