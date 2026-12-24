@@ -74,9 +74,10 @@ Set `ARCHIVE` to the private archive root on the Docker host first. The default 
 
 ## WHDLoad
 
-For `make install`, set `WHDLOAD` to an absolute directory containing [WHDLoad_dev.lha](https://www.whdload.de/) and optionally a `Kickstarts/` directory with licensed ROMs and their matching `.RTB` files. Pin and verify these private inputs separately. The installer adds WHDLoad, WHDLoadCD32, WHDInfo, DIC, RawDIC and Patcher to C, installs ROM pairs in Devs/Kickstarts and directs saves to `flash2:Saves`. Include a Saves drawer in your data tree and back it up before replacing a card.
+For `make install`, set `WHDLOAD` to an absolute directory containing [WHDLoad_dev.lha](https://www.whdload.de/) and optionally a `Kickstarts/` directory with licensed ROMs and their matching `.RTB` files. Pin and verify these private inputs separately. The installer adds WHDLoad, WHDLoadCD32, WHDInfo, DIC, RawDIC and Patcher to C, installs ROM pairs in Devs/Kickstarts and directs saves to `flash2:Saves`. The installer requires a `Saves` drawer in the data tree. Create it before building and back it up before replacing a card.
 
 ```sh
+mkdir -p build/selection/Saves
 make install PROFILE=a600-furia WHDLOAD="$PWD/build/runtime" \
     DATA="$PWD/build/selection" OUTPUT="$PWD/build/a600-card" SIZE_MIB=2048
 ```

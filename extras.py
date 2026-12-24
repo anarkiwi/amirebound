@@ -12,7 +12,7 @@ Path AmiSSL: ADD
 Assign MUI: SYS:MUI
 Assign LIBS: MUI:Libs ADD
 Assign LOCALE: MUI:Locale ADD
-Assign HELP: MUI:Docs ADD
+Assign HELP: LOCALE:Help MUI:Docs
 Run <>NIL: MUI:PatchASL
 """
 

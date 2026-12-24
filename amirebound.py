@@ -168,6 +168,10 @@ class Collection(NamedTuple):
 
 def build_image(archive, profile, output, size_mib, *, collection=Collection()):
     """Stage privately and publish only a complete disk image."""
+    if collection.whdload is not None and (
+        collection.data is None or not (collection.data / "Saves").is_dir()
+    ):
+        raise ValueError("WHDLoad requires a Saves drawer in the data directory")
     if output.exists():
         raise FileExistsError(output)
     with tempfile.TemporaryDirectory() as tmp:

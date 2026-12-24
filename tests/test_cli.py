@@ -98,3 +98,14 @@ def test_whdload(tmp_path):
     assert (target / "C/WHDLoad").read_bytes() == b"WHDLoad/C/WHDLoad"
     assert (target / "S/WHDLoad.prefs").read_bytes() == b"SavePath=flash2:Saves\n"
     assert (target / "Devs/Kickstarts/kick34005.A500").read_bytes() == b"rom"
+
+
+def test_missing_saves(tmp_path):
+    with pytest.raises(ValueError, match="Saves"):
+        app.build_image(
+            tmp_path,
+            "a600-furia",
+            tmp_path / "card.img",
+            1024,
+            collection=app.Collection(tmp_path, tmp_path),
+        )
