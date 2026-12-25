@@ -20,21 +20,10 @@ from media import prepare_media
 BASE = ("os/3.2/AmigaOS-3.2-full.lha", "os/3.2/AmigaOS-3.2.3.lha")
 FURIA = "hardware/furia/ft_140304.lha"
 INDIVISION = "hardware/indivision-ecsv2/IndivisionECSv2-1.9.zip"
-PCMCIA = "hardware/pcmcia-cf/cfd-1.27-fat95.zip"
-ECSV2 = {
-    INDIVISION: {
-        "IndiVision": "System/IndiVision",
-        "IndiVision.info": "System/IndiVision.info",
-        "IndiVision/default.conf": "Prefs/Env-Archive/IndivisionECSv2.conf",
-    },
-    PCMCIA: {
-        "CFD/C": "C",
-        "CFD/DEVS/compactflash.device": "Devs/compactflash.device",
-        "CFD/DEVS/CF0": "Devs/DOSDrivers/CF0",
-        "CFD/DEVS/CF0.info": "Devs/DOSDrivers/CF0.info",
-        "CFD/def_CF0.info": "Prefs/Env-Archive/Sys/def_CF0.info",
-        "FAT95/L/FAT95": "L/fat95",
-    },
+INDIVISION_FILES = {
+    "IndiVision": "System/IndiVision",
+    "IndiVision.info": "System/IndiVision.info",
+    "IndiVision/default.conf": "Prefs/Env-Archive/IndivisionECSv2.conf",
 }
 A600_ROM = "roms/a600/3.2.3/ks-323-600-uae.bin"
 SLIP = "software/network/slip/tf3xxx_slip.zip"
@@ -55,7 +44,7 @@ SETPATCH = b"\nSetPatch >NIL:\n"
 CPU = ("68060.library", "680x0.library", "mmu.library", "softieee.library")
 PROFILES = {
     "a600-furia": (*BASE, FURIA, A600_ROM),
-    "a600-furia-ecsv2": (*BASE, FURIA, *ECSV2, A600_ROM),
+    "a600-furia-ecsv2": (*BASE, FURIA, INDIVISION, A600_ROM),
     "cd32-tf360": (
         *BASE,
         SLIP,
@@ -141,8 +130,8 @@ def accessories(archive, kit, profile):
     if profile.startswith("a600-"):
         with (archive / FURIA).open("rb") as stream:
             write(overlay, "C/FuriaTune", lhafile.Lhafile(stream).read("furiatune"))
-        for name in ECSV2.keys() & set(PROFILES[profile]):
-            install_members(archive / name, ECSV2[name], overlay)
+        if INDIVISION in PROFILES[profile]:
+            install_members(archive / INDIVISION, INDIVISION_FILES, overlay)
         return
     for name in tqdm(INSTALLERS, desc="Installers"):
         extract_installer(archive / name, kit / "installers")

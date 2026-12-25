@@ -18,12 +18,10 @@ def test_kit(tmp_path, profile):
         if name == app.SLIP:
             with ZipFile(archive / name, "w") as package:
                 package.writestr("amiga/cslip-sana2.lha", b"nested")
-        if name in app.ECSV2:
+        if name == app.INDIVISION:
             with ZipFile(archive / name, "w") as package:
-                for member in app.ECSV2[name]:
-                    if member in ("IndiVision", "CFD/C"):
-                        member += "/tool"
-                    package.writestr(member, member)
+                for member in ("/tool", "/default.conf", ".info"):
+                    package.writestr("IndiVision" + member, member)
         digest = hashlib.sha256((archive / name).read_bytes()).hexdigest()
         lines.append(f"{digest}  {name}\n")
     app.write(archive, "manifests/inputs.sha256", "".join(lines).encode())
@@ -39,15 +37,8 @@ def test_kit(tmp_path, profile):
         assert (kit / "kickstart.rom").read_bytes().endswith(b"-uae.bin")
         if profile.startswith("a600"):
             assert (kit / "overlay/C/FuriaTune").read_bytes() == b"furiatune"
-            drivers = [
-                (kit / "overlay" / name).is_file()
-                for name in (
-                    "Devs/DOSDrivers/CF0",
-                    "Devs/compactflash.device",
-                    "L/fat95",
-                )
-            ]
-            assert drivers == [profile == "a600-furia-ecsv2"] * 3
+            config = kit / "overlay/Prefs/Env-Archive/IndivisionECSv2.conf"
+            assert config.is_file() == (profile == "a600-furia-ecsv2")
             assert not (kit / "installers").exists()
         else:
             assert (
