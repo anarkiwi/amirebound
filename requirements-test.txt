@@ -1,9 +1,4 @@
 black
-clang-format
-greenlet
-machine68k
-mpmath
-numpy
 pylint
 pysayme==0.15.0
 pytest

@@ -1,6 +1,8 @@
 ARCHIVE ?= /synology/scratch-archive/retro/commodore/amiga
 OUTPUT ?= $(CURDIR)/build
 IMAGE ?= amirebound:local
+FPU060 ?= https://github.com/anarkiwi/fpu060.git\#3d9f5a891ff82a510fdd831c1aae87120993d154
+FPU060_IMAGE ?= amirebound-fpu060:local
 PROFILE ?= a600-furia
 SIZE_MIB ?= 1024
 RUN = docker run --rm --network none --read-only --user "$$(id -u):$$(id -g)" --group-add 3001
@@ -29,13 +31,13 @@ ifneq ($(strip $(ROUND_INTEGERS)),)
 FPU_ARG += --round-integers
 endif
 
-.PHONY: install image check prepare pack softieee test
+.PHONY: install image check prepare pack fpu060 test
 install: image
 	mkdir -p "$(OUTPUT)"
 	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(DATA_MOUNT) $(WHD_MOUNT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) $(WHD_ARG) $(CPU_ARG) $(FPU_ARG)
 
-image:
-	docker build -t $(IMAGE) .
+image: fpu060
+	docker build --build-arg FPU060=$(FPU060_IMAGE) -t $(IMAGE) .
 
 check: image
 	$(RUN) $(INPUT) $(IMAGE) check $(PROFILE)
@@ -47,8 +49,8 @@ prepare: image
 pack: image
 	$(RUN) $(OUT) $(DATA_MOUNT) $(IMAGE) pack /out/$(PROFILE)/system /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) --overlay /out/$(PROFILE)/overlay
 
-softieee:
-	docker build --target softieee --output "$(OUTPUT)/softieee" .
+fpu060:
+	docker build --target dist -t $(FPU060_IMAGE) "$(FPU060)"
 
 test:
 	docker build --target test -t amirebound:test .
