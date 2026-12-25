@@ -33,18 +33,18 @@ These are median 68k instructions per library call against softieee.library 40.7
 | Operation | 40.7 | This library | Ratio |
 |---|--:|--:|--:|
 | Add | 166 | 65 | 2.5 |
-| Subtract | 182 | 68 | 2.7 |
+| Subtract | 182 | 66 | 2.8 |
 | Multiply, single operands | 333 | 69 | 4.8 |
-| Multiply, extended operands | 349 | 134 | 2.6 |
-| Divide, single operands | 479 | 127 | 3.8 |
-| Compare | 113 | 31 | 3.6 |
-| Truncate to integer | 125 | 48 | 2.6 |
+| Multiply, extended operands | 349 | 146 | 2.4 |
+| Divide, single operands | 479 | 130 | 3.7 |
+| Compare | 113 | 33 | 3.4 |
+| Truncate to integer | 125 | 51 | 2.5 |
 | Load single | 135 | 24 | 5.6 |
-| Store single | 142 | 38 | 3.8 |
-| Square root | 1812 | 522 | 3.5 |
-| Sine | 4688 | 2210 | 2.1 |
-| Exponential | 2134 | 1101 | 1.9 |
-| Power | 6568 | 2689 | 2.4 |
+| Store single | 142 | 35 | 4.1 |
+| Square root | 1812 | 480 | 3.8 |
+| Sine | 4688 | 1963 | 2.4 |
+| Exponential | 2134 | 1034 | 2.1 |
+| Power | 6568 | 2497 | 2.6 |
 
 Packed decimal output is slower than in 40.7.
 
@@ -61,7 +61,7 @@ A trapped instruction also pays for the SoftIEEE exception handler, which this l
 | `fmove.s` to memory | 1.5 |
 | `fsin` | 1.9 |
 
-The library has not been timed on a physical 68LC060. FS-UAE 3.1.66 builds the wrong stack frame for the 68060 floating-point disabled exception. It stacks the faulting PC in place of the next PC and changes `(An)+` and `-(An)` registers too early. Unpatched, it can hang FPU programs with either library.
+The library has not been timed on a physical 68LC060. FS-UAE 3.1.66 builds the wrong stack frame for the 68060 floating-point disabled exception. It stacks the faulting PC in place of the next PC and changes `(An)+` and `-(An)` registers too early. It also does not trap FPU stores to data registers, which then receive zero. Unpatched, it can hang FPU programs with either library.
 
 ## Differences from 40.7
 

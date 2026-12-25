@@ -1,5 +1,10 @@
-| Fast paths for normalized operands and zeros. Anything else leaves the
-| operands untouched and continues in the portable C code.
+| Fast paths for normalized operands and zeros. Anything else continues in the
+| portable C code with the original operands.
+|
+| The result belongs at a0. The source, which is the second operand if there are
+| two, is in d5 (sign and exponent in the upper word), d2 and d3. All of d0-d7
+| and a1 may be used. In the trap handler the routines are entered by a jump with
+| the source in place and end in a jump. The library wraps them in functions.
 	.equ	FPCR, 48
 	.equ	FPSR, 52
 	.equ	ROUNDING, FPCR+3
@@ -8,19 +13,79 @@
 	.equ	NEGATIVE, 0x08000000
 	.equ	ZERO, 0x04000000
 	.equ	INEXACT, 0x208
-	.equ	SAVED_A1, 24
+	.equ	SIGN, 0x80000000
+	.equ	EXPONENT, 0x7fff0000
+	.equ	UNIT, 0x00010000
+	.equ	LARGE, 0x7ffc0000
 
+#ifdef TRAP
+	.macro	binary name
+\name\()_core:
+	.endm
+	.macro	unary name
+\name\()_core:
+	.endm
+	.macro	converter name
+\name\()_core:
+	.endm
+	.macro	finish
+	jra	completed
+	.endm
+
+| Call a C function whose arguments d0, d1, a0 and a1 are set up.
+	.macro	call_portable name
+	move.l	%a6,-(%sp)
+	move.l	%a1,-(%sp)
+	move.l	%a0,-(%sp)
+	move.l	%d1,-(%sp)
+	move.l	%d0,-(%sp)
+	jsr	\name
+	.endm
+
+	.macro	portable_binary name
+	move.l	%d3,-(%sp)
+	move.l	%d2,-(%sp)
+	move.l	%d5,-(%sp)
+	move.l	%sp,%a1
+	call_portable \name
+	lea	32(%sp),%sp
+	jra	completed
+	.endm
+	.macro	portable_unary name
+	move.l	%d5,(%a0)
+	move.l	%d2,4(%a0)
+	move.l	%d3,8(%a0)
+	call_portable \name
+	lea	20(%sp),%sp
+	jra	completed
+	.endm
+	.macro	portable_converter name, format
+	moveq	#\format,%d0
+	jra	store_portably
+	.endm
+#else
 	.macro	entry name
 	.globl	\name\()_entry
 \name\()_entry:
 	.endm
 
-	.macro	begin name
+	.macro	begin name, source
 	entry	\name
 	movem.l	%d2-%d7/%a1,-(%sp)
+	move.l	(\source),%d5
+	move.l	4(\source),%d2
+	move.l	8(\source),%d3
 	.endm
-
-	.macro	end
+	.macro	binary name
+	begin	\name, %a1
+	.endm
+	.macro	unary name
+	begin	\name, %a0
+	.endm
+	.macro	converter name
+	begin	\name, %a0
+	.endm
+	.macro	finish
 	movem.l	(%sp)+,%d2-%d7/%a1
 	rts
 	.endm
@@ -32,6 +97,17 @@
 	lea	20(%sp),%sp
 	rts
 	.endm
+	.macro	portable_binary name
+	movem.l	(%sp)+,%d2-%d7/%a1
+	slow	\name
+	.endm
+	.macro	portable_unary name
+	portable_binary \name
+	.endm
+	.macro	portable_converter name, format
+	portable_binary \name
+	.endm
+#endif
 
 | Branch if the sign and exponent word in reg denotes infinity or NaN.
 	.macro	if_special reg, scratch, target
@@ -46,58 +122,53 @@
 	and.l	#STATUS_KEPT,\reg
 	.endm
 
-| Load normalized operands: d0:d1, d2:d3, sign and exponent in d4 and d5.
-	.macro	operands name
-	move.l	4(%a0),%d0
-	jbpl	\name\()_general
-	move.l	4(%a1),%d2
-	jbpl	\name\()_general
-	move.l	8(%a0),%d1
-	move.l	8(%a1),%d3
-	move.w	(%a0),%d4
-	move.w	(%a1),%d5
+| Store the value in high and low with sign and exponent d4 and status d7.
+	.macro	store high, low
+	move.l	%d4,%d6
+	move.l	%d4,(%a0)
+	and.l	#SIGN,%d6
+	move.l	\high,4(%a0)
+	lsr.l	#4,%d6
+	move.l	\low,8(%a0)
+	or.l	%d6,%d7
+	move.l	%d7,FPSR(%a6)
+	finish
 	.endm
 
 	.text
-| Round d0:d1:d5 with sign and exponent d4 to the format selected by FPCR,
-| store it at a0 with status d7, and return from a function that used begin.
+| Round d0:d1:d5 with sign and exponent d4 to the format selected by FPCR and
+| store it with status d7. The exponent is below LARGE unless d5 is zero.
+	.balign	16
 round_result:
-	move.w	%d4,%d6
-	or.w	#0x8001,%d6
-	addq.w	#1,%d6
-	jbeq	round_general
 	tst.b	ROUNDING(%a6)
 	jbne	round_general
 	tst.l	%d5
 	jbeq	store_result
 	or.w	#INEXACT,%d7
 	add.l	%d5,%d5
-	jbcc	store_result
-	jbne	1f
-	btst	#0,%d1
-	jbeq	store_result
-1:	addq.l	#1,%d1
-	jbcc	store_result
-	addq.l	#1,%d0
+	jbeq	round_tie
+	moveq	#0,%d6
+	addx.l	%d6,%d1
+	addx.l	%d6,%d0
+	jbcs	carried
+store_result:
+	store	%d0, %d1
+round_tie:
+	moveq	#1,%d6
+	and.l	%d1,%d6
+	add.l	%d6,%d1
+	moveq	#0,%d6
+	addx.l	%d6,%d0
 	jbcc	store_result
 carried:
 	moveq	#1,%d0
 	ror.l	#1,%d0
-	addq.w	#1,%d4
-store_result:
-	tst.w	%d4
-	jbpl	1f
-	or.l	#NEGATIVE,%d7
-1:	swap	%d4
-	clr.w	%d4
-	move.l	%d4,(%a0)
-	move.l	%d0,4(%a0)
-	move.l	%d1,8(%a0)
-	move.l	%d7,FPSR(%a6)
-	end
+	add.l	#UNIT,%d4
+	jra	store_result
 
 round_general:
-	move.w	%d4,%d3
+	move.l	%d4,%d3
+	swap	%d3
 	and.l	#0x7fff,%d3
 	moveq	#0,%d6
 	move.b	ROUNDING(%a6),%d6
@@ -149,10 +220,10 @@ round_general:
 	jbeq	store_result
 	btst	#4,%d6
 	jbeq	4f
-	tst.w	%d4
+	tst.l	%d4
 	jbpl	6f
 	jra	store_result
-4:	tst.w	%d4
+4:	tst.l	%d4
 	jbmi	6f
 	jra	store_result
 5:	add.l	%d5,%d5
@@ -170,14 +241,15 @@ round_general:
 	jra	carried
 
 | Out of the format's normal range: build a num and let the C code round it.
+| The second entry takes a signed exponent in d6 and only the sign from d4.
 round_portably:
-	move.l	%d5,-(%sp)
-	movem.l	%d0-%d1,-(%sp)
-	move.l	%d4,%d0
-	and.l	#0x7fff,%d0
-	move.l	%d0,-(%sp)
-	swap	%d4
-	and.l	#0x80000000,%d4
+	move.l	%d4,%d6
+	swap	%d6
+	and.l	#0x7fff,%d6
+round_extreme:
+	and.l	#SIGN,%d4
+	movem.l	%d0-%d1/%d5,-(%sp)
+	move.l	%d6,-(%sp)
 	move.l	%d4,-(%sp)
 	move.l	%sp,%d0
 	and.l	#0x200,%d7
@@ -187,30 +259,26 @@ round_portably:
 	move.l	%a6,-(%sp)
 	jsr	store_rounded
 	lea	36(%sp),%sp
-	end
+	finish
 
 | Store a zero with the sign in d4.
 store_zero:
 	kept_status %d7
+store_zero_status:
+	and.l	#SIGN,%d4
 	or.l	#ZERO,%d7
-	swap	%d4
-	and.l	#0x80000000,%d4
-	jbpl	1f
-	or.l	#NEGATIVE,%d7
-1:	move.l	%d4,(%a0)
-	clr.l	4(%a0)
-	clr.l	8(%a0)
-	move.l	%d7,FPSR(%a6)
-	end
+	moveq	#0,%d0
+	moveq	#0,%d1
+	jra	store_result
 
 | Shift d2:d3 right by d7, leaving the lost bits in d5 with a sticky end.
-	.macro	align name
+	.macro	align
 	moveq	#32,%d6
 	sub.l	%d7,%d6
 	jbls	2f
 	move.l	%d3,%d5
-	lsl.l	%d6,%d5
 	lsr.l	%d7,%d3
+	lsl.l	%d6,%d5
 	move.l	%d2,%a1
 	lsl.l	%d6,%d2
 	or.l	%d2,%d3
@@ -232,225 +300,316 @@ store_zero:
 	lsr.l	%d6,%d3
 	moveq	#0,%d2
 	jra	5f
-4:	addq.l	#1,%d7
-	jbgt	\name\()_general
-	moveq	#0,%d2
-	moveq	#0,%d3
+4:	jbeq	3f
 	moveq	#1,%d5
+	jra	4f
+3:	move.l	%d2,%d5
+	tst.l	%d3
+	jbeq	4f
+	bset	#0,%d5
+4:	moveq	#0,%d2
+	moveq	#0,%d3
 5:
 	.endm
 
+| Order the operands by exponent, leaving the difference in d7 and the
+| difference of the signs in d6.
 	.macro	addition name, flip
-	begin	\name
-	operands \name
+	binary	\name
+	move.l	4(%a0),%d0
+	jbpl	\name\()_general
+	move.l	(%a0),%d4
+	move.l	%d5,%a1
+	tst.l	%d2
+	jbpl	\name\()_general
+	move.l	8(%a0),%d1
 	.if	\flip
-	bchg	#15,%d5
+	eor.l	#SIGN,%d5
 	.endif
-	move.w	%d4,%d6
-	eor.w	%d5,%d6
-	move.l	#0x7fff,%d7
+	move.l	%d4,%d6
+	move.l	#EXPONENT,%d7
+	eor.l	%d5,%d6
 	and.l	%d7,%d5
 	and.l	%d4,%d7
-	cmp.w	#0x7fff,%d5
-	jbeq	\name\()_general
-	cmp.w	#0x7fff,%d7
-	jbeq	\name\()_general
 	sub.l	%d5,%d7
-	jbpl	1f
+	jbcs	2f
+	add.l	%d7,%d5
+	clr.w	%d4
+	cmp.l	#LARGE,%d5
+	jbcc	1f
+	swap	%d7
+	tst.l	%d6
+	jbpl	add_magnitudes
+	jra	subtract_magnitudes
+1:	move.l	%a1,%d5
+	jra	\name\()_general
+2:	cmp.l	#LARGE,%d5
+	jbcc	1b
+	eor.l	%d6,%d4
 	exg	%d0,%d2
+	and.l	#SIGN,%d4
 	exg	%d1,%d3
-	eor.w	%d6,%d4
+	or.l	%d5,%d4
 	neg.l	%d7
-1:	tst.w	%d6
-	jbmi	\name\()_subtract
-	align	\name
-	add.l	%d3,%d1
-	addx.l	%d2,%d0
-	jbcc	1f
-	roxr.l	#1,%d0
-	roxr.l	#1,%d1
-	roxr.l	#1,%d5
-	jbcc	2f
-	bset	#0,%d5
-2:	addq.w	#1,%d4
-1:	kept_status %d7
-	jra	round_result
-\name\()_subtract:
-	align	\name
-	neg.l	%d5
-	subx.l	%d3,%d1
-	subx.l	%d2,%d0
-	jbcc	1f
-	neg.l	%d1
-	negx.l	%d0
-	bchg	#15,%d4
-1:	tst.l	%d0
-	jbmi	4f
-	jbne	2f
-	move.l	%d1,%d0
-	move.l	%d5,%d1
-	moveq	#0,%d5
-	moveq	#32,%d3
-	tst.l	%d0
-	jbne	3f
-	tst.l	%d1
-	jbne	5f
-	tst.b	ROUNDING(%a6)
-	jbne	5f
-	moveq	#0,%d4
-	jra	store_zero
-5:	jra	\name\()_general
-2:	moveq	#0,%d3
-3:	bfffo	%d0{#0:#32},%d6
-	moveq	#32,%d7
-	sub.l	%d6,%d7
-	lsl.l	%d6,%d0
-	move.l	%d1,%d2
-	lsr.l	%d7,%d2
-	or.l	%d2,%d0
-	lsl.l	%d6,%d1
-	move.l	%d5,%d2
-	lsr.l	%d7,%d2
-	or.l	%d2,%d1
-	lsl.l	%d6,%d5
-	add.w	%d3,%d6
-	move.w	%d4,%d7
-	and.w	#0x7fff,%d7
-	cmp.w	%d6,%d7
-	jbls	\name\()_general
-	sub.w	%d6,%d4
-4:	kept_status %d7
-	jra	round_result
+	swap	%d7
+	tst.l	%d6
+	jbpl	add_magnitudes
+	jra	subtract_magnitudes
+
+| One operand may be zero.
 \name\()_general:
-	move.w	#\flip<<15,%d6
-	jra	addition_special
-	slow	\name
-	.endm
-
-	addition ExtAdd, 0
-	addition ExtSub, 1
-
-| One operand may be zero; d6 is the change of sign of the second one.
-addition_special:
-	move.l	SAVED_A1(%sp),%a1
-	move.w	(%a0),%d4
-	move.w	(%a1),%d5
-	eor.w	%d6,%d5
-	movem.l	4(%a0),%d0-%d1
-	movem.l	4(%a1),%d2-%d3
-	move.l	%d0,%d7
-	or.l	%d1,%d7
-	jbne	1f
-	if_special %d4, %d7, 3f
-	move.w	%d5,%d4
-	move.l	%d2,%d0
-	move.l	%d3,%d1
-	jra	2f
-1:	or.l	%d2,%d3
+	move.l	4(%a0),%d0
+	or.l	8(%a0),%d0
 	jbne	3f
-	if_special %d5, %d7, 3f
-2:	tst.l	%d0
-	jbpl	3f
-	if_special %d4, %d7, 3f
+	if_special (%a0), %d7, 5f
+	move.l	%d5,%d4
+	.if	\flip
+	eor.l	#SIGN,%d4
+	.endif
+	move.l	%d2,%d0
+	jbpl	5f
+	move.l	%d3,%d1
+	jra	4f
+3:	move.l	%d2,%d0
+	or.l	%d3,%d0
+	jbne	5f
+	move.l	%d5,%d0
+	add.l	%d0,%d0
+	cmp.l	#EXPONENT*2,%d0
+	jbcc	5f
+	move.l	(%a0),%d4
+	move.l	8(%a0),%d1
+	move.l	4(%a0),%d0
+	jbpl	5f
+4:	move.l	%d4,%d6
+	add.l	%d6,%d6
+	cmp.l	#EXPONENT*2,%d6
+	jbcc	5f
+	clr.w	%d4
 	moveq	#0,%d5
 	kept_status %d7
 	jra	round_result
-3:	tst.w	%d6
-	movem.l	(%sp)+,%d2-%d7/%a1
-	jbeq	ExtAdd_slow
-	jra	ExtSub_slow
-
-| Combine the sign and biased exponents of d4 and d5 into d4, less two.
-	.macro	exponents name, divide
-	move.w	%d4,%d6
-	eor.w	%d5,%d6
-	move.l	#0x7fff,%d7
-	and.l	%d7,%d4
-	and.l	%d7,%d5
-	cmp.w	%d7,%d4
-	jbeq	\name\()_general
-	cmp.w	%d7,%d5
-	jbeq	\name\()_general
-	.if	\divide
-	sub.l	%d5,%d4
-	add.l	#0x3fff-2,%d4
-	.else
-	add.l	%d5,%d4
-	sub.l	#0x3ffe+2,%d4
-	.endif
-	cmp.l	#0x7ff9,%d4
-	jbhi	\name\()_general
-	and.w	#0x8000,%d6
-	or.w	%d6,%d4
+5:	portable_binary \name
 	.endm
 
-| high:low = the product of longwords at x and y; mid and other are scratch.
-	.macro	multiply x, y, high, low, mid, other
-	move.w	2+\x,\low
-	mulu.w	2+\y,\low
-	move.w	\x,\high
-	mulu.w	\y,\high
-	move.w	\x,\mid
-	mulu.w	2+\y,\mid
-	move.w	2+\x,\other
-	mulu.w	\y,\other
+	.balign	16
+	addition ExtAdd, 0
+	addition ExtSub, 1
+
+	.balign	16
+add_magnitudes:
+	align
+	add.l	%d3,%d1
+	addx.l	%d2,%d0
+	jbcs	1f
+	kept_status %d7
+	jra	round_result
+1:	moveq	#1,%d6
+	and.l	%d5,%d6
+	roxr.l	#1,%d0
+	roxr.l	#1,%d1
+	roxr.l	#1,%d5
+	or.l	%d6,%d5
+	add.l	#UNIT,%d4
+	kept_status %d7
+	jra	round_result
+
+	.balign	16
+subtract_magnitudes:
+	align
+	neg.l	%d5
+	subx.l	%d3,%d1
+	subx.l	%d2,%d0
+	jbcs	2f
+	jbpl	3f
+1:	kept_status %d7
+	jra	round_result
+2:	neg.l	%d1
+	negx.l	%d0
+	eor.l	#SIGN,%d4
+	tst.l	%d0
+	jbmi	1b
+| Normalize d0:d1:d5. The operands differ by at most one place if more than one
+| bit is missing, so the lost part is then a single bit.
+3:	move.l	%d4,%d7
+	and.l	#EXPONENT,%d7
+	eor.l	%d7,%d4
+	sub.l	#UNIT,%d7
+	add.l	%d5,%d5
+	addx.l	%d1,%d1
+	addx.l	%d0,%d0
+	jbpl	5f
+4:	tst.l	%d7
+	jbmi	8f
+	or.l	%d7,%d4
+	kept_status %d7
+	jra	round_result
+5:	tst.l	%d0
+	jbne	7f
+	sub.l	#32*UNIT,%d7
+	move.l	%d1,%d0
+	jbeq	9f
+	moveq	#0,%d1
+7:	bfffo	%d0{#0:#32},%d6
+	lsl.l	%d6,%d0
+	moveq	#32,%d3
+	sub.l	%d6,%d3
+	move.l	%d1,%d2
+	lsl.l	%d6,%d1
+	lsr.l	%d3,%d2
+	or.l	%d2,%d0
+	swap	%d6
+	sub.l	%d6,%d7
+	jra	4b
+8:	swap	%d7
+	ext.l	%d7
+	move.l	%d7,%d6
+	kept_status %d7
+	jra	round_extreme
+| An exact zero is negative only when rounding down.
+9:	moveq	#0x30,%d4
+	and.b	ROUNDING(%a6),%d4
+	cmp.b	#0x20,%d4
+	jbne	9f
+	move.l	#SIGN,%d4
+9:	jra	store_zero
+
+| Load the first operand for a product or quotient, leaving the sign of the
+| result in d6 and the exponents in d4 and d5.
+	.macro	exponents name
+	move.l	4(%a0),%d0
+	jbpl	\name\()_general
+	move.l	(%a0),%d4
+	move.l	%d5,%a1
+	tst.l	%d2
+	jbpl	\name\()_general
+	move.l	8(%a0),%d1
+	move.l	%d4,%d6
+	move.l	#EXPONENT,%d7
+	eor.l	%d5,%d6
+	and.l	%d7,%d4
+	and.l	%d7,%d5
+	cmp.l	%d7,%d4
+	jbeq	\name\()_restore
+	cmp.l	%d7,%d5
+	jbeq	\name\()_restore
+	and.l	#SIGN,%d6
+	.endm
+
+| Combine the sign with the exponent, less one, of a result in d4.
+	.macro	in_range name
+	cmp.l	#LARGE,%d4
+	jbhi	\name\()_restore
+	or.l	%d6,%d4
+	.endm
+
+| high:low = the product of the longword at m and register y, whose halves are
+| exchanged before if swapped is 1 and afterwards otherwise. The rest is scratch.
+	.macro	half_products m, y, first, second
+	move.l	\y,\first
+	move.l	\y,\second
+	mulu.w	2+\m,\first
+	mulu.w	\m,\second
+	.endm
+	.macro	multiply m, y, high, low, mid, other, swapped=0
+	.if	\swapped
+	half_products \m, \y, \other, \high
+	swap	\y
+	half_products \m, \y, \low, \mid
+	.else
+	half_products \m, \y, \low, \mid
+	swap	\y
+	half_products \m, \y, \other, \high
+	.endif
 	add.l	\other,\mid
-	jbcc	9f
-	add.l	#0x10000,\high
-9:	swap	\mid
 	moveq	#0,\other
+	addx.l	\other,\other
+	swap	\mid
+	swap	\other
 	move.w	\mid,\other
 	clr.w	\mid
 	add.l	\mid,\low
 	addx.l	\other,\high
 	.endm
 
-	begin	ExtMul
-	operands ExtMul
-	exponents ExtMul, 0
-	or.l	%d3,%d1
-	jbne	1f
-	moveq	#0,%d5
-	multiply 4(%a0), 4(%a1), %d0, %d1, %d2, %d3
-	jra	3f
-1:	multiply 8(%a0), 8(%a1), %d5, %d2, %d6, %d7
-	move.l	%d2,-(%sp)
-	multiply 4(%a0), 4(%a1), %d0, %d1, %d6, %d7
-	.irp	x, 4, 8
-	multiply \x(%a0), 12-\x(%a1), %d3, %d2, %d6, %d7
-	add.l	%d2,%d5
-	addx.l	%d3,%d1
-	moveq	#0,%d3
-	addx.l	%d3,%d0
-	.endr
-	tst.l	(%sp)+
+	.balign	16
+	binary	ExtMul
+	exponents ExtMul
+	add.l	%d5,%d4
+	sub.l	#0x3fff0000,%d4
+	in_range ExtMul
+	tst.l	%d3
+	jbeq	2f
+	tst.l	%d1
+	jbeq	1f
+	multiply 8(%a0), %d3, %d5, %d1, %d6, %d7
+	move.l	%d1,%a1
+	multiply 4(%a0), %d3, %d0, %d1, %d6, %d7, 1
+	add.l	%d1,%d5
+	moveq	#0,%d6
+	addx.l	%d6,%d0
+	move.l	%d0,%d3
+	multiply 8(%a0), %d2, %d0, %d1, %d6, %d7
+	moveq	#0,%d6
+	add.l	%d1,%d5
+	addx.l	%d0,%d3
+	addx.l	%d6,%d6
+	move.l	%a1,%d1
 	jbeq	3f
 	bset	#0,%d5
-3:	kept_status %d7
-	addq.w	#2,%d4
-	tst.l	%d0
-	jbmi	round_result
+3:	move.l	%d6,%a1
+	multiply 4(%a0), %d2, %d0, %d1, %d6, %d7, 1
+	add.l	%d3,%d1
+	move.l	%a1,%d6
+	addx.l	%d6,%d0
+	jra	4f
+1:	multiply 4(%a0), %d2, %d0, %d1, %d6, %d7
+	multiply 4(%a0), %d3, %d2, %d5, %d6, %d7
+	jra	3f
+2:	tst.l	%d1
+	jbeq	5f
+	multiply 4(%a0), %d2, %d0, %d1, %d6, %d7
+	multiply 8(%a0), %d2, %d3, %d5, %d6, %d7, 1
+	move.l	%d3,%d2
+3:	add.l	%d2,%d1
+	moveq	#0,%d6
+	addx.l	%d6,%d0
+4:	jbmi	6f
 	add.l	%d5,%d5
 	addx.l	%d1,%d1
 	addx.l	%d0,%d0
-	subq.w	#1,%d4
+	kept_status %d7
+	jra	round_result
+5:	multiply 4(%a0), %d2, %d0, %d1, %d6, %d7
+	moveq	#0,%d5
+	tst.l	%d0
+	jbpl	4b
+6:	kept_status %d7
+	add.l	#UNIT,%d4
 	jra	round_result
 
+ExtMul_restore:
+	move.l	%a1,%d5
 ExtMul_general:
 	move.l	4(%a0),%d0
 	or.l	8(%a0),%d0
 	jbeq	1f
-	move.l	4(%a1),%d0
-	or.l	8(%a1),%d0
+	move.l	%d2,%d0
+	or.l	%d3,%d0
 	jbne	2f
-1:	move.w	(%a0),%d4
-	move.w	(%a1),%d5
-	if_special %d4, %d7, 2f
-	if_special %d5, %d7, 2f
-	eor.w	%d5,%d4
+1:	move.l	(%a0),%d4
+	move.l	#EXPONENT,%d7
+	move.l	%d4,%d6
+	and.l	%d7,%d6
+	cmp.l	%d7,%d6
+	jbeq	2f
+	move.l	%d5,%d6
+	and.l	%d7,%d6
+	cmp.l	%d7,%d6
+	jbeq	2f
+	eor.l	%d5,%d4
 	jra	store_zero
-2:	movem.l	(%sp)+,%d2-%d7/%a1
-	slow	ExtMul
+2:	portable_binary ExtMul
 
 | Next 16 quotient bits, left in d2, of the remainder d0:d1 followed by next
 | over the normalized divisor at 4(a1). The remainder is below the divisor.
@@ -541,22 +700,27 @@ largest_word:
 	jbcc	1b
 2:	rts
 
-	begin	ExtDiv
-	operands ExtDiv
-	exponents ExtDiv, 1
-	addq.w	#1,%d4
+	.balign	16
+	binary	ExtDiv
+	exponents ExtDiv
+	sub.l	%d5,%d4
+	add.l	#0x3ffe0000,%d4
+	in_range ExtDiv
+	move.l	%d3,-(%sp)
+	move.l	%d2,-(%sp)
+	lea	-4(%sp),%a1
+	subq.l	#8,%sp
 	moveq	#0,%d6
 	move.l	%d1,%d7
 	sub.l	%d3,%d7
 	move.l	%d0,%d7
 	subx.l	%d2,%d7
 	jbcs	1f
-	addq.w	#1,%d4
+	add.l	#UNIT,%d4
 	lsr.l	#1,%d0
 	roxr.l	#1,%d1
 	roxr.w	#1,%d6
-1:	subq.l	#8,%sp
-	move.w	%d6,(%sp)
+1:	move.w	%d6,(%sp)
 	tst.l	%d3
 	jbeq	2f
 	quotient_word (%sp)
@@ -574,37 +738,46 @@ largest_word:
 	.endr
 3:	move.l	%d0,%d2
 	move.l	%d1,%d3
-	movem.l	(%sp)+,%d0-%d1
-	kept_status %d7
+	move.l	(%sp)+,%d0
+	move.l	(%sp)+,%d1
 	moveq	#0,%d5
 	move.l	%d2,%d6
 	or.l	%d3,%d6
-	jbeq	round_result
+	jbeq	5f
 	moveq	#1,%d5
 	add.l	%d3,%d3
 	addx.l	%d2,%d2
 	jbcs	4f
-	sub.l	8(%a1),%d3
-	move.l	4(%a1),%d6
+	sub.l	4(%sp),%d3
+	move.l	(%sp),%d6
 	subx.l	%d6,%d2
-	jbcs	round_result
+	jbcs	5f
 4:	bset	#31,%d5
+5:	addq.l	#8,%sp
+	kept_status %d7
 	jra	round_result
 
+ExtDiv_restore:
+	move.l	%a1,%d5
 ExtDiv_general:
 	move.l	4(%a0),%d0
 	or.l	8(%a0),%d0
 	jbne	2f
-	tst.b	4(%a1)
+	tst.l	%d2
 	jbpl	2f
-	move.w	(%a0),%d4
-	move.w	(%a1),%d5
-	if_special %d4, %d7, 2f
-	if_special %d5, %d7, 2f
-	eor.w	%d5,%d4
+	move.l	(%a0),%d4
+	move.l	#EXPONENT,%d7
+	move.l	%d4,%d6
+	and.l	%d7,%d6
+	cmp.l	%d7,%d6
+	jbeq	2f
+	move.l	%d5,%d6
+	and.l	%d7,%d6
+	cmp.l	%d7,%d6
+	jbeq	2f
+	eor.l	%d5,%d4
 	jra	store_zero
-2:	movem.l	(%sp)+,%d2-%d7/%a1
-	slow	ExtDiv
+2:	portable_binary ExtDiv
 
 | u32 digit(u64 *remainder, u32 low, const u64 *divisor)
 	.globl	digit
@@ -666,139 +839,130 @@ mulhi:	movem.l	%d2-%d6,-(%sp)
 	movem.l	(%sp)+,%d2-%d6
 	rts
 
-| Copy a value after changing its sign.
-	.macro	signed name, operation
-	entry	\name
+| Copy the source after changing its sign.
+	.macro	signed name, operation, operand
+	unary	\name
 	moveq	#-64,%d0
+	move.l	%d5,%d4
 	and.b	ROUNDING(%a6),%d0
-	jbne	3f
-	move.w	(%a0),%d0
-	if_special %d0, %d1, \name\()_slow
-	.ifnc	"\operation",""
-	\operation	#15,%d0
+	move.l	%d5,%d6
+	.ifnb	\operation
+	\operation \operand,%d4
 	.endif
-	kept_status %d1
-	tst.b	4(%a0)
-	jbmi	1f
-	tst.l	4(%a0)
-	jbne	\name\()_slow
-	tst.l	8(%a0)
-	jbne	\name\()_slow
-	and.w	#0x8000,%d0
-	or.l	#ZERO,%d1
-1:	tst.w	%d0
+	add.l	%d6,%d6
+	clr.w	%d4
+	cmp.l	#EXPONENT*2,%d6
+	jbcc	3f
+	tst.l	%d2
 	jbpl	2f
-	or.l	#NEGATIVE,%d1
-2:	move.w	%d0,(%a0)
-	clr.w	2(%a0)
-	move.l	%d1,FPSR(%a6)
-	rts
-3:	tst.b	4(%a0)
-	jbpl	\name\()_slow
-	move.w	(%a0),%d0
-	if_special %d0, %d1, \name\()_slow
-	movem.l	%d2-%d7/%a1,-(%sp)
-	move.w	%d0,%d4
-	.ifnc	"\operation",""
-	\operation	#15,%d4
-	.endif
-	movem.l	4(%a0),%d0-%d1
+	tst.b	%d0
+	jbne	1f
+	kept_status %d7
+	store	%d2, %d3
+1:	move.l	%d2,%d0
+	move.l	%d3,%d1
 	moveq	#0,%d5
 	kept_status %d7
-	jra	round_result
-	slow	\name
+	jra	round_general
+2:	move.l	%d2,%d0
+	or.l	%d3,%d0
+	jbeq	store_zero
+3:	portable_unary \name
 	.endm
 
-	signed	ExtNeg, bchg
-	signed	ExtAbs, bclr
+	.balign	16
 	signed	ExtNormalize
+	signed	ExtNeg, eor.l, #SIGN
+	signed	ExtAbs, and.l, #~SIGN
 
-| Load an integral value candidate: d0:d1 and the number d3 of fraction bits.
-| Values without a fraction or below the limit exponent take other paths.
-	.macro	integral name, limit, small
-	move.w	(%a0),%d4
-	tst.b	4(%a0)
+| Prepare the integral part: the value in d0:d1, its sign and exponent in d4 and
+| the number d7 of fraction bits, from 1 to 63.
+	.macro	integral name, small
+	move.l	%d5,%d6
+	tst.l	%d2
 	jbpl	\name\()_general
-	move.w	%d4,%d3
-	and.w	#0x7fff,%d3
-	cmp.w	#\limit,%d3
-	jbcs	\small
-	sub.w	#0x403e,%d3
-	jbcc	\name\()_general
-	neg.w	%d3
-	movem.l	4(%a0),%d0-%d1
-	kept_status %d7
+	swap	%d6
+	move.l	%d5,%d4
+	and.l	#0x7fff,%d6
+	clr.w	%d4
+	move.l	#0x403e,%d7
+	move.l	%d2,%d0
+	sub.l	%d6,%d7
+	jbls	\name\()_general
+	move.l	%d3,%d1
+	moveq	#63,%d6
+	cmp.l	%d6,%d7
+	jbhi	\small
 	.endm
 
-	begin	ExtRoundToZero
+	.balign	16
+	unary	ExtRoundToZero
 truncate_value:
-	integral ExtRoundToZero, 0x3fff, below_one
-	moveq	#-1,%d2
-	cmp.w	#32,%d3
-	jbcc	1f
-	move.l	%d1,%d6
-	lsl.l	%d3,%d2
-	and.l	%d2,%d1
-	cmp.l	%d1,%d6
-	jra	2f
-1:	move.l	%d0,%d6
-	sub.w	#32,%d3
-	lsl.l	%d3,%d2
-	and.l	%d2,%d0
-	sub.l	%d0,%d6
-	or.l	%d1,%d6
+	integral ExtRoundToZero, below_one
+	moveq	#-1,%d6
+	moveq	#32,%d5
+	sub.l	%d5,%d7
+	jbcs	1f
+	lsl.l	%d7,%d6
 	moveq	#0,%d1
-	tst.l	%d6
-2:	jbeq	3f
+	and.l	%d6,%d0
+	eor.l	%d0,%d2
+	or.l	%d2,%d3
+	jra	2f
+1:	add.l	%d5,%d7
+	lsl.l	%d7,%d6
+	and.l	%d6,%d1
+	eor.l	%d1,%d3
+2:	kept_status %d7
+	tst.l	%d3
+	jbeq	3f
 	or.w	#INEXACT,%d7
 3:	moveq	#0,%d5
 	jra	round_result
 | A normalized magnitude below one half, or below one when truncating.
 below_one:
 	kept_status %d7
-	or.l	#ZERO+INEXACT,%d7
-	and.l	#0x8000,%d4
-	jbeq	1f
-	or.l	#NEGATIVE,%d7
-1:	swap	%d4
-	move.l	%d4,(%a0)
-	clr.l	4(%a0)
-	clr.l	8(%a0)
-	move.l	%d7,FPSR(%a6)
-	end
+	or.w	#INEXACT,%d7
+	jra	store_zero_status
 
-ExtRoundToZero_general:
-	move.l	4(%a0),%d0
-	or.l	8(%a0),%d0
-	jbne	1f
-	if_special %d4, %d7, 1f
-	jra	store_zero
-1:	movem.l	(%sp)+,%d2-%d7/%a1
-	slow	ExtRoundToZero
+	.macro	integral_general name
+\name\()_general:
+	move.l	%d2,%d0
+	or.l	%d3,%d0
+	jbne	\name\()_portable
+	move.l	%d5,%d4
+	add.l	%d5,%d5
+	cmp.l	#EXPONENT*2,%d5
+	jbcs	store_zero
+	move.l	%d4,%d5
+\name\()_portable:
+	portable_unary \name
+	.endm
+	integral_general ExtRoundToZero
 
 | Add half a unit, then clear the fraction and, after a tie, the unit itself.
-	begin	ExtRound
+	unary	ExtRound
 	moveq	#0x30,%d0
 	and.b	ROUNDING(%a6),%d0
 	jbeq	1f
 	cmp.b	#0x10,%d0
 	jbeq	truncate_value
 	jra	ExtRound_portable
-1:	integral ExtRound, 0x3fff, 7f
+1:	integral ExtRound, 7f
 	move.l	%d4,%a1
+	subq.l	#1,%d7
 	moveq	#0,%d2
-	subq.w	#1,%d3
 	moveq	#0,%d5
-	cmp.w	#32,%d3
+	cmp.w	#32,%d7
 	jbcc	2f
-	bset	%d3,%d5
+	bset	%d7,%d5
 	jra	3f
-2:	bset	%d3,%d2
-3:	move.l	%d2,%d4
+2:	bset	%d7,%d2
+3:	kept_status %d7
+	move.l	%d2,%d4
 	move.l	%d5,%d3
 	add.l	%d3,%d3
 	addx.l	%d4,%d4
-	jbcs	ExtRound_portable
 	subq.l	#1,%d3
 	jbcc	4f
 	subq.l	#1,%d4
@@ -827,38 +991,226 @@ ExtRoundToZero_general:
 	and.l	%d4,%d0
 	tst.b	%d5
 	jbeq	9f
-	addq.w	#1,%a1
+	add.l	#UNIT,%a1
 	bset	#31,%d0
 9:	move.l	%a1,%d4
-	tst.l	%d0
-	jbpl	ExtRound_portable
 	moveq	#0,%d5
 	jra	round_result
 | Magnitudes above one half round to one.
-7:	cmp.w	#0x3ffe,%d3
+7:	moveq	#64,%d6
+	cmp.l	%d6,%d7
 	jbne	below_one
-	move.l	4(%a0),%d0
 	add.l	%d0,%d0
-	or.l	8(%a0),%d0
+	or.l	%d1,%d0
 	jbeq	below_one
 	kept_status %d7
 	or.w	#INEXACT,%d7
-	addq.w	#1,%d4
+	add.l	#UNIT,%d4
 	moveq	#1,%d0
 	ror.l	#1,%d0
 	moveq	#0,%d1
 	moveq	#0,%d5
 	jra	round_result
-ExtRound_general:
-	move.l	4(%a0),%d0
-	or.l	8(%a0),%d0
-	jbne	ExtRound_portable
-	if_special %d4, %d7, ExtRound_portable
-	jra	store_zero
-ExtRound_portable:
-	movem.l	(%sp)+,%d2-%d7/%a1
-	slow	ExtRound
+	integral_general ExtRound
 
+| Bring the exponent of a value in the range of a format into place in d0.
+	.macro	to_ieee name, format, minimum, maximum, shift
+	converter \name
+	moveq	#0x30,%d4
+	move.l	%d5,%d0
+	and.b	ROUNDING(%a6),%d4
+	jbne	\name\()_portable
+	tst.l	%d2
+	jbpl	\name\()_special
+	and.l	#EXPONENT,%d0
+	sub.l	#\minimum<<16,%d0
+	cmp.l	#(\maximum-\minimum-1)<<16,%d0
+	jbhi	\name\()_portable
+	lsl.l	#\shift,%d0
+	.endm
+
+	.macro	ieee_special name, format
+\name\()_special:
+	move.l	%d2,%d1
+	add.l	%d0,%d0
+	or.l	%d3,%d1
+	jbne	\name\()_portable
+	cmp.l	#EXPONENT*2,%d0
+	jbcc	\name\()_portable
+	and.l	#CONVERSION_KEPT,FPSR(%a6)
+	and.l	#SIGN,%d5
+	move.l	%d5,%d0
+	move.l	%d5,(%a1)
+	.if	\format == 5
+	clr.l	4(%a1)
+	.endif
+	finish
+\name\()_portable:
+	portable_converter \name, \format
+	.endm
+
+	.balign	16
+	to_ieee	ExtToSingle, 1, 0x3f81, 0x407e, 7
+	move.l	FPSR(%a6),%d7
+	move.l	%d2,%d1
+	and.l	#CONVERSION_KEPT,%d7
+	lsr.l	#8,%d2
+	ror.l	#8,%d1
+	add.l	%d2,%d0
+	and.l	#0xff000000,%d1
+	and.l	#SIGN,%d5
+	neg.l	%d3
+	addx.l	%d1,%d1
+	jbeq	2f
+	moveq	#0,%d6
+	or.w	#INEXACT,%d7
+	addx.l	%d6,%d0
+1:	or.l	%d5,%d0
+	move.l	%d7,FPSR(%a6)
+	move.l	%d0,(%a1)
+	finish
+2:	jbcc	1b
+	or.w	#INEXACT,%d7
+	moveq	#1,%d6
+	and.l	%d0,%d6
+	add.l	%d6,%d0
+	jra	1b
+	ieee_special ExtToSingle, 1
+
+	.balign	16
+	to_ieee	ExtToDouble, 5, 0x3c01, 0x43fe, 4
+	moveq	#11,%d4
+	moveq	#21,%d6
+	move.l	%d3,%d1
+	lsl.l	%d6,%d3
+	lsr.l	%d4,%d1
+	move.l	%d2,%d7
+	lsl.l	%d6,%d2
+	lsr.l	%d4,%d7
+	or.l	%d2,%d1
+	add.l	%d7,%d0
+	move.l	FPSR(%a6),%d7
+	and.l	#SIGN,%d5
+	and.l	#CONVERSION_KEPT,%d7
+	add.l	%d3,%d3
+	jbeq	2f
+	moveq	#0,%d6
+	or.w	#INEXACT,%d7
+	addx.l	%d6,%d1
+	addx.l	%d6,%d0
+1:	or.l	%d5,%d0
+	move.l	%d7,FPSR(%a6)
+	move.l	%d0,(%a1)
+	move.l	%d1,4(%a1)
+	finish
+2:	jbcc	1b
+	or.w	#INEXACT,%d7
+	moveq	#1,%d6
+	and.l	%d1,%d6
+	add.l	%d6,%d1
+	moveq	#0,%d6
+	addx.l	%d6,%d0
+	jra	1b
+	ieee_special ExtToDouble, 5
+
+| Set the condition codes to the sign d4 and, in the library, d0 to the order.
+	.macro	store_order
+	and.l	#SIGN,%d4
+	kept_status %d7
+	lsr.l	#4,%d4
+	or.l	%d4,%d7
+	move.l	%d7,FPSR(%a6)
+#ifndef TRAP
+	moveq	#1,%d0
+	tst.l	%d4
+	jbeq	9f
+	neg.l	%d0
+9:
+#endif
+	finish
+	.endm
+
+	.balign	16
+	binary	ExtCmp
+	tst.l	%d2
+	jbpl	5f
+	move.l	4(%a0),%d0
+	jbpl	6f
+	move.l	(%a0),%d4
+	move.l	#EXPONENT,%d7
+	move.l	%d4,%d6
+	move.l	%d5,%d1
+	and.l	%d7,%d6
+	and.l	%d7,%d1
+	cmp.l	%d7,%d6
+	jbeq	ExtCmp_portable
+	cmp.l	%d7,%d1
+	jbeq	ExtCmp_portable
+	eor.l	%d4,%d5
+	jbmi	2f
+	cmp.l	%d1,%d6
+	jbne	1f
+	cmp.l	%d2,%d0
+	jbne	1f
+	move.l	8(%a0),%d0
+	cmp.l	%d3,%d0
+	jbeq	store_zero_order
+1:	jbcc	2f
+	not.l	%d4
+2:	store_order
+
+store_zero_order:
+	and.l	#SIGN,%d4
+	kept_status %d7
+	lsr.l	#4,%d4
+	or.l	#ZERO,%d7
+	or.l	%d4,%d7
+	moveq	#0,%d0
+	move.l	%d7,FPSR(%a6)
+	finish
+
+| Comparing a finite value with zero is testing it.
+5:	move.l	%d2,%d0
+	or.l	%d3,%d0
+	jbne	ExtCmp_portable
+	if_special (%a0), %d7, ExtCmp_portable
+	move.l	%d5,%d6
+	add.l	%d6,%d6
+	cmp.l	#EXPONENT*2,%d6
+	jbcc	ExtCmp_portable
+	move.l	(%a0),%d5
+	move.l	4(%a0),%d2
+	move.l	8(%a0),%d3
+	jra	test_value
+6:	or.l	8(%a0),%d0
+	jbne	ExtCmp_portable
+	if_special (%a0), %d7, ExtCmp_portable
+	move.l	%d5,%d4
+	not.l	%d4
+	move.l	%d4,%d6
+	and.l	#EXPONENT,%d6
+	jbne	2b
+ExtCmp_portable:
+	portable_binary ExtCmp
+
+	unary	ExtTst
+	move.l	%d5,%d6
+	add.l	%d6,%d6
+	cmp.l	#EXPONENT*2,%d6
+	jbcc	ExtTst_portable
+test_value:
+	move.l	%d5,%d4
+	or.l	%d2,%d3
+	jbeq	store_zero_order
+	store_order
+ExtTst_portable:
+#ifdef TRAP
+	jra	test_portably
+#else
+	portable_unary ExtTst
+#endif
+
+#ifndef TRAP
 	entry	ExtToInt
 	move.w	(%a0),%d0
 	if_special %d0, %d1, ExtToInt_slow
@@ -985,7 +1337,11 @@ to_integer:
 
 	entry	ExtToGeneric
 	move.l	%d1,-(%sp)
-	move.w	(%a0),%d1
+	move.l	4(%a0),%d1
+	jbmi	7f
+	or.l	8(%a0),%d1
+	jbne	4f
+7:	move.w	(%a0),%d1
 	and.w	#0x7fff,%d1
 	cmp.w	#0x7fff,%d1
 	jbeq	4f
@@ -1105,199 +1461,4 @@ ieee_zero:
 	or.l	4(%a0),%d1
 	jbeq	ieee_zero
 	slow	DoubleToExt
-
-| Leave the biased exponent of the value at a0 in d0 if it is in range.
-	.macro	to_ieee name, minimum, maximum
-	entry	\name
-	moveq	#0x30,%d0
-	and.b	ROUNDING(%a6),%d0
-	jbne	\name\()_slow
-	tst.b	4(%a0)
-	jbpl	\name\()_special
-	move.w	(%a0),%d0
-	and.l	#0x7fff,%d0
-	sub.l	#\minimum,%d0
-	cmp.l	#\maximum-\minimum-1,%d0
-	jbhi	\name\()_slow
-	.endm
-
-	.macro	ieee_special name
-\name\()_special:
-	move.l	4(%a0),%d0
-	or.l	8(%a0),%d0
-	jbne	\name\()_slow
-	move.w	(%a0),%d0
-	if_special %d0, %d1, \name\()_slow
-	and.l	#CONVERSION_KEPT,FPSR(%a6)
-	moveq	#0,%d0
-	tst.b	(%a0)
-	jbpl	1f
-	bset	#31,%d0
-	.endm
-
-	to_ieee	ExtToSingle, 0x3f81, 0x407e
-	movem.l	%d2-%d3,-(%sp)
-	moveq	#23,%d1
-	lsl.l	%d1,%d0
-	move.l	4(%a0),%d1
-	move.l	%d1,%d2
-	lsr.l	#8,%d1
-	add.l	%d1,%d0
-	move.l	FPSR(%a6),%d3
-	and.l	#CONVERSION_KEPT,%d3
-	moveq	#24,%d1
-	lsl.l	%d1,%d2
-	tst.l	8(%a0)
-	jbeq	1f
-	bset	#0,%d2
-1:	tst.l	%d2
-	jbeq	3f
-	or.w	#INEXACT,%d3
-	add.l	%d2,%d2
-	jbcc	3f
-	jbne	2f
-	btst	#0,%d0
-	jbeq	3f
-2:	addq.l	#1,%d0
-3:	move.l	%d3,FPSR(%a6)
-	tst.b	(%a0)
-	jbpl	4f
-	bset	#31,%d0
-4:	move.l	%d0,(%a1)
-	movem.l	(%sp)+,%d2-%d3
-	rts
-	ieee_special ExtToSingle
-1:	move.l	%d0,(%a1)
-	rts
-	slow	ExtToSingle
-
-	to_ieee	ExtToDouble, 0x3c01, 0x43fe
-	movem.l	%d2-%d6,-(%sp)
-	moveq	#20,%d1
-	lsl.l	%d1,%d0
-	movem.l	4(%a0),%d2-%d3
-	moveq	#11,%d4
-	moveq	#21,%d5
-	move.l	%d3,%d1
-	lsr.l	%d4,%d1
-	lsl.l	%d5,%d3
-	move.l	%d2,%d6
-	lsl.l	%d5,%d2
-	or.l	%d2,%d1
-	move.l	%d6,%d2
-	lsr.l	%d4,%d2
-	add.l	%d2,%d0
-	move.l	FPSR(%a6),%d4
-	and.l	#CONVERSION_KEPT,%d4
-	tst.l	%d3
-	jbeq	2f
-	or.w	#INEXACT,%d4
-	add.l	%d3,%d3
-	jbcc	2f
-	jbne	1f
-	btst	#0,%d1
-	jbeq	2f
-1:	moveq	#0,%d3
-	addq.l	#1,%d1
-	addx.l	%d3,%d0
-2:	move.l	%d4,FPSR(%a6)
-	tst.b	(%a0)
-	jbpl	3f
-	bset	#31,%d0
-3:	movem.l	%d0-%d1,(%a1)
-	movem.l	(%sp)+,%d2-%d6
-	rts
-	ieee_special ExtToDouble
-1:	move.l	%d0,(%a1)
-	clr.l	4(%a1)
-	rts
-	slow	ExtToDouble
-
-	entry	ExtCmp
-	tst.b	4(%a1)
-	jbpl	5f
-	tst.b	4(%a0)
-	jbpl	6f
-	move.l	%d2,-(%sp)
-	move.l	#0x7fff0000,%d2
-	move.l	(%a0),%d0
-	and.l	%d2,%d0
-	move.l	(%a1),%d1
-	and.l	%d2,%d1
-	cmp.l	%d2,%d0
-	jbeq	ExtCmp_general
-	cmp.l	%d2,%d1
-	jbeq	ExtCmp_general
-	move.b	(%a0),%d2
-	move.b	(%a1),%d0
-	eor.b	%d2,%d0
-	jbmi	2f
-	move.w	(%a0),%d0
-	cmp.w	(%a1),%d0
-	jbne	1f
-	move.l	4(%a0),%d0
-	cmp.l	4(%a1),%d0
-	jbne	1f
-	move.l	8(%a0),%d0
-	cmp.l	8(%a1),%d0
-	jbeq	ExtCmp_general
-1:	jbcc	2f
-	not.b	%d2
-2:	move.l	FPSR(%a6),%d1
-	and.l	#STATUS_KEPT,%d1
-	moveq	#1,%d0
-	tst.b	%d2
-	jbpl	3f
-	moveq	#-1,%d0
-	or.l	#NEGATIVE,%d1
-3:	move.l	%d1,FPSR(%a6)
-	move.l	(%sp)+,%d2
-	rts
-6:	move.l	4(%a0),%d0
-	or.l	8(%a0),%d0
-	jbne	ExtCmp_slow
-	move.w	(%a0),%d0
-	if_special %d0, %d1, ExtCmp_slow
-	move.w	(%a1),%d0
-	if_special %d0, %d1, ExtCmp_slow
-	kept_status %d1
-	moveq	#1,%d0
-	tst.b	(%a1)
-	jbmi	7f
-	moveq	#-1,%d0
-	or.l	#NEGATIVE,%d1
-7:	move.l	%d1,FPSR(%a6)
-	rts
-| Comparing a finite value with zero is testing it.
-5:	move.l	4(%a1),%d0
-	or.l	8(%a1),%d0
-	jbne	ExtCmp_slow
-	move.w	(%a1),%d0
-	if_special %d0, %d1, ExtCmp_slow
-	move.w	(%a0),%d0
-	if_special %d0, %d1, ExtCmp_slow
-	jra	ExtTst_entry
-ExtCmp_general:
-	move.l	(%sp)+,%d2
-	slow	ExtCmp
-
-	entry	ExtTst
-	move.w	(%a0),%d0
-	if_special %d0, %d1, ExtTst_slow
-	kept_status %d1
-	moveq	#1,%d0
-	tst.b	4(%a0)
-	jbmi	1f
-	tst.l	4(%a0)
-	jbne	1f
-	tst.l	8(%a0)
-	jbne	1f
-	moveq	#0,%d0
-	or.l	#ZERO,%d1
-1:	tst.b	(%a0)
-	jbpl	2f
-	neg.l	%d0
-	or.l	#NEGATIVE,%d1
-2:	move.l	%d1,FPSR(%a6)
-	rts
-	slow	ExtTst
+#endif

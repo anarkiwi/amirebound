@@ -76,15 +76,37 @@ HOT u32 zeros(u32 a) {
   return n;
 }
 
-COLD u64 mul(u32 a, u32 b) {
-  u32 ah = swap(a), bh = swap(b);
-  u32 low = mulw(a, b), x = mulw(ah, b), y = mulw(a, bh), top = mulw(ah, bh);
-  x += swap(low) & 0xffff;
-  y += x;
-  if (y < x)
-    top += 0x10000;
-  y = swap(y);
-  return join(top + (y & 0xffff), (y & 0xffff0000) | (low & 0xffff));
+// Quotient in the lower and remainder in the upper half. It must fit 16 bits.
+HOT u32 divw(u32 a, u32 b) {
+  asm("divu.w %1,%0" : "+d"(a) : "d"(b) : "cc");
+  return a;
+}
+
+HOT u64 mul(u32 a, u32 b) {
+  u32 top, low, middle;
+  asm("move.l %[a],%[low]\n\t"
+      "move.l %[b],%[top]\n\t"
+      "mulu.w %[b],%[low]\n\t"
+      "swap %[top]\n\t"
+      "move.l %[a],%[middle]\n\t"
+      "mulu.w %[top],%[middle]\n\t"
+      "swap %[a]\n\t"
+      "mulu.w %[a],%[b]\n\t"
+      "mulu.w %[a],%[top]\n\t"
+      "add.l %[b],%[middle]\n\t"
+      "moveq #0,%[b]\n\t"
+      "addx.l %[b],%[b]\n\t"
+      "swap %[middle]\n\t"
+      "swap %[b]\n\t"
+      "move.w %[middle],%[b]\n\t"
+      "clr.w %[middle]\n\t"
+      "add.l %[middle],%[low]\n\t"
+      "addx.l %[b],%[top]"
+      : [top] "=&d"(top), [low] "=&d"(low), [middle] "=&d"(middle), [a] "+d"(a),
+        [b] "+d"(b)
+      :
+      : "cc");
+  return join(top, low);
 }
 
 // Upper half of a product, at most three units low.
@@ -485,7 +507,7 @@ COLD u32 root32(u32 n, u32 *remainder) {
     r -= 2 * s + 1;
     s++;
   }
-  u32 t = r << 8 | (n >> 8 & 0xff), q = t / (2 * s), u = t - q * 2 * s;
+  u32 t = divw(r << 8 | (n >> 8 & 0xff), 2 * s), q = t & 0xffff, u = t >> 16;
   int rest = (int)(u << 8 | (n & 0xff)) - (int)(q * q);
   s = (s << 8) + q;
   if (rest < 0) {
@@ -503,17 +525,10 @@ COLD u32 root64(u64 n, u64 *remainder) {
     r -= 2 * s;
     q = 0x10000;
   }
-  u32 t = r << 16 | low >> 16;
-  if (r >> 16) {
-    // The partial remainder needs 33 bits, so halve both operands.
-    u32 half = (r << 15) | low >> 17, k = half / s;
-    q += k;
-    r = (half - k * s) << 1 | (low >> 16 & 1);
-  } else {
-    u32 k = t / (2 * s);
-    q += k;
-    r = t - k * 2 * s;
-  }
+  // The partial remainder may need 33 bits, so halve both operands.
+  u32 t = divw(r << 15 | low >> 17, s);
+  q += t & 0xffff;
+  r = t >> 16 << 1 | (low >> 16 & 1);
   u64 rest = join(r >> 16, r << 16 | (low & 0xffff));
   u64 square = q >> 16 ? 1ull << 32 : mulw(q, q);
   u64 root = ((u64)s << 16) + q;
@@ -691,9 +706,9 @@ __attribute__((cold)) ENTRY(ExtSglDiv) {
 ENTRY(ExtSqrt) {
   num x, r;
   int kind = load(a0, &x);
-  if (propagate(b, a0, a0))
-    return 0;
-  if (kind == ZERO)
+  if (kind == NOT_A_NUMBER)
+    propagate(b, a0, a0);
+  else if (kind == ZERO)
     put_zero(b, a0, x.s, 0);
   else if (x.s)
     put_invalid(b, a0);
@@ -1415,26 +1430,23 @@ COLD void quarter_turns(const num *x, num *z, u32 *turns) {
   *out-- = carry;
   *out = high(carry);
   int total = 32 * (count + 3), point = 32 * (first + count) + 63 - e;
-  int offset = total - point - 2;
+  int offset = total - point - 32;
   u32 *w = p + (offset >> 5), sh = offset & 31, f[7];
   int available = count + 3 - (offset >> 5);
   for (int i = 0; i < 7; i++) {
     u32 a = i < available ? w[i] : 0, c = i + 1 < available ? w[i + 1] : 0;
     f[i] = sh ? a << sh | c >> (32 - sh) : a;
   }
-  u32 q = f[0] >> 30;
-  for (int i = 0; i < 6; i++)
-    f[i] = f[i] << 2 | f[i + 1] >> 30;
+  u32 q = f[0] & 3, *t = f + 1;
   z->s = 0;
-  if ((int)f[0] < 0) {
+  if ((int)*t < 0) {
     q++;
     z->s = SIGN;
-    for (int i = 0; i < 6; i++)
+    for (int i = 1; i < 7; i++)
       f[i] = ~f[i];
   }
-  u32 *t = f;
   z->e = BIAS - 1;
-  while (!*t && t < f + 3) {
+  while (!*t && t < f + 4) {
     t++;
     z->e -= 32;
   }
