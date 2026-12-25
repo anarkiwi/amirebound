@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 case "$1" in
-    a600-furia) model=A600 cpu=68EC020 rom=ks-321-600-uae.bin ;;
+    a600-furia | a600-furia-ecsv2) model=A600 cpu=68EC020 rom=ks-321-600-uae.bin ;;
     cd32-tf360) model=CD32 cpu=68LC060 rom=ks-32-cd32-uae.bin ;;
     *) echo "Unsupported profile: $1" >&2; exit 2 ;;
 esac

@@ -18,6 +18,12 @@ def test_kit(tmp_path, profile):
         if name == app.SLIP:
             with ZipFile(archive / name, "w") as package:
                 package.writestr("amiga/cslip-sana2.lha", b"nested")
+        if name in app.ECSV2:
+            with ZipFile(archive / name, "w") as package:
+                for member in app.ECSV2[name]:
+                    if member in ("IndiVision", "CFD/C"):
+                        member += "/tool"
+                    package.writestr(member, member)
         digest = hashlib.sha256((archive / name).read_bytes()).hexdigest()
         lines.append(f"{digest}  {name}\n")
     app.write(archive, "manifests/inputs.sha256", "".join(lines).encode())
@@ -31,9 +37,17 @@ def test_kit(tmp_path, profile):
         app.main(args)
         assert stage.call_args.args[2] == profile.split("-")[0]
         assert (kit / "kickstart.rom").read_bytes().endswith(b"-uae.bin")
-        if profile == "a600-furia":
+        if profile.startswith("a600"):
             assert (kit / "overlay/C/FuriaTune").read_bytes() == b"furiatune"
-            assert not (kit / "overlay/Devs").exists()
+            drivers = [
+                (kit / "overlay" / name).is_file()
+                for name in (
+                    "Devs/DOSDrivers/CF0",
+                    "Devs/compactflash.device",
+                    "L/fat95",
+                )
+            ]
+            assert drivers == [profile == "a600-furia-ecsv2"] * 3
             assert not (kit / "installers").exists()
         else:
             assert (
@@ -57,6 +71,28 @@ def test_kit(tmp_path, profile):
     (archive / app.BASE[1]).write_bytes(b"broken")
     with pytest.raises(ValueError, match="(?s)missing: .*checksum mismatch"):
         app.verify(archive, profile)
+
+
+def test_install_members(tmp_path):
+    """Directories copy recursively, files rename and absent members fail."""
+    source, overlay = tmp_path / "drivers.zip", tmp_path / "overlay"
+    with ZipFile(source, "w") as package:
+        for name in ("Tool/run", "Tool/sub/a.conf", "Tool.info", "unused"):
+            package.writestr(name, name)
+    members = {"Tool": "System/Tool", "Tool/sub/a.conf": "Prefs/active.conf"}
+    app.install_members(source, members, overlay)
+    files = {
+        p.relative_to(overlay).as_posix(): p.read_text("ascii")
+        for p in overlay.rglob("*")
+        if p.is_file()
+    }
+    assert files == {
+        "System/Tool/run": "Tool/run",
+        "System/Tool/sub/a.conf": "Tool/sub/a.conf",
+        "Prefs/active.conf": "Tool/sub/a.conf",
+    }
+    with pytest.raises(KeyError):
+        app.install_members(source, {"missing": "C/missing"}, overlay)
 
 
 def test_traversal(tmp_path):
