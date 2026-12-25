@@ -52,5 +52,6 @@ timeout "$((duration + 5))" ffmpeg -loglevel error -stats -f x11grab -framerate 
 # A clean exit flushes the emulator's buffered log.
 kill "$pid"
 wait "$pid" || :
-grep -F "Partition 'flash' " "$output/fs-uae.log.txt"
-grep -F "Partition 'flash2' " "$output/fs-uae.log.txt"
+for name in system state user; do
+    grep -F "Partition '$name' " "$output/fs-uae.log.txt"
+done

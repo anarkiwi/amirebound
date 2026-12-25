@@ -171,7 +171,6 @@ def test_select(tmp_path):
     assert (tmp_path / "a600/Games/E/ELF/Elf.slave").read_bytes() == new
     assert (tmp_path / "a600/Games/0_9/1869AGA/1869.slave").is_file()
     assert not (tmp_path / "a600/Demos").exists()
-    assert (tmp_path / "a600/Saves").is_dir()
     report = json.loads((tmp_path / "a600.json").read_text("utf-8"))
     assert report["skipped"] == [
         {"name": "Elf", "kind": "Demos", "reasons": ["needs AGA"]}
@@ -202,7 +201,7 @@ def _image(tmp_path):
     system.mkdir()
     image = tmp_path / "card.img"
     data = fill(tmp_path / "card", GAME)
-    create_disk(system, image, 310, data=data)
+    create_disk(system, image, 0, data=data)
     return image
 
 
@@ -221,7 +220,7 @@ def test_ffs_image(tmp_path):
     image = _image(tmp_path)
     run("import", tmp_path / "collection", image)
     (title,) = library.load_catalog(tmp_path / "collection").values()
-    assert title["sources"] == [["card.img", "flash2/Games/Elf"]]
+    assert title["sources"] == [["card.img", "user/Games/Elf"]]
     _retag(image, DosType.tag_str_to_num("SFS0"))
     with pytest.raises(ValueError, match="SFS0"):
         run("import", tmp_path / "collection", image)
@@ -247,7 +246,7 @@ def test_pfs_image(tmp_path):
         kinds = {p.part_blk.dos_env.dos_type for p in disk.parts}
         raw.close()
         assert kinds == {DosType.PFS3}
-        if name == "flash2":
+        if name == "user":
             fill(tmp_path / command[4], {"Games/Why%3f/a.slave": slave()})
         return subprocess.CompletedProcess(command, 0)
 

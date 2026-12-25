@@ -203,7 +203,7 @@ def install_whdload(source, overlay):
             "Patcher",
         ):
             write(overlay, "C/" + command, package.read("WHDLoad/C/" + command))
-    write(overlay, "S/WHDLoad.prefs", b"SavePath=flash2:Saves\n")
+    write(overlay, "S/WHDLoad.prefs", b"SavePath=state:Saves\n")
     for table in sorted((source / "Kickstarts").glob("kick*.RTB")):
         for path in (table.with_suffix(""), table):
             if path.is_symlink():
@@ -213,10 +213,6 @@ def install_whdload(source, overlay):
 
 def build_image(archive, profile, output, size_mib, *, options=Options()):
     """Stage privately and publish only a complete disk image."""
-    if options.whdload is not None and (
-        options.data is None or not (options.data / "Saves").is_dir()
-    ):
-        raise ValueError("WHDLoad requires a Saves drawer in the data directory")
     if output.exists():
         raise FileExistsError(output)
     with tempfile.TemporaryDirectory() as tmp:
@@ -256,7 +252,7 @@ def main(args=None):
         if action == "install":
             command.add_argument("--data", type=Path)
             command.add_argument("--whdload", type=Path)
-            command.add_argument("--size-mib", type=int, required=True)
+            command.add_argument("--size-mib", type=int, default=0)
         if action != "check":
             command.add_argument("destination", type=Path)
             emulators = command.add_mutually_exclusive_group()
@@ -283,7 +279,7 @@ def main(args=None):
     pack.add_argument("output", type=Path)
     pack.add_argument("--data", type=Path)
     pack.add_argument("--overlay", type=Path)
-    pack.add_argument("--size-mib", type=int, required=True)
+    pack.add_argument("--size-mib", type=int, default=0)
     opts = parser.parse_args(args)
     if opts.action == "pack":
         if not (opts.source / "S/Startup-Sequence").is_file():

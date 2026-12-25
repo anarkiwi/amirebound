@@ -8,17 +8,18 @@ from amitools.fs.FSString import FSString
 from amitools.fs.blkdev.RawBlockDevice import RawBlockDevice
 from amitools.fs.rdb.RDisk import RDisk
 
-from disk import create_disk
+from disk import create_disk, fitted_mib
 
 
 @pytest.mark.parametrize("with_data", [False, True])
 def test_disk(tmp_path, with_data):
-    """The first partition holds the boot tree and the second may contain a collection."""
+    """The system boots, saves have their own partition and the last holds titles."""
     source = tmp_path / "System"
-    scripts = source / "S"
-    scripts.mkdir(parents=True)
-    (scripts / "Startup-Sequence").write_bytes(b"LoadWB\n")
-    (scripts / "Startup-Sequence.uaem").write_text(
+    for name in ("S", "Prefs/Env-Archive/Sys"):
+        (source / name).mkdir(parents=True)
+    (source / "Prefs/Env-Archive/Sys/def_drawer.info").write_bytes(b"icon")
+    (source / "S/Startup-Sequence").write_bytes(b"LoadWB\n")
+    (source / "S/Startup-Sequence.uaem").write_text(
         "-s--rwed 2023-01-01 00:00:00.00 boot\n", encoding="utf-8"
     )
     output = tmp_path / "disk.img"
@@ -30,24 +31,32 @@ def test_disk(tmp_path, with_data):
         (data / (title + ".uaem")).write_text(
             "-s--rwed 2023-01-01 00:00:00.00 demo\n", encoding="utf-8"
         )
-    create_disk(source, output, 512, data=data)
-    assert output.stat().st_size == 512 * 1024**2
+    create_disk(source, output, 768, data=data)
+    assert output.stat().st_size == 768 * 1024**2
     raw = RawBlockDevice(str(output), read_only=True)
     raw.open()
     try:
         disk = RDisk(raw)
         assert disk.open()
-        assert [p.get_cyl_range() for p in disk.parts] == [(1, 304), (305, 511)]
-        assert [p.get_flags() for p in disk.parts] == [1, 0]
-        for i, name in enumerate(("flash", "flash2")):
+        assert [p.get_cyl_range() for p in disk.parts] == [
+            (1, 256),
+            (257, 512),
+            (513, 767),
+        ]
+        assert [p.get_flags() for p in disk.parts] == [1, 0, 0]
+        for i, name in enumerate(("system", "state", "user")):
             device = disk.get_partition(i).create_blkdev()
             device.open()
             volume = ADFSVolume(device)
             volume.open()
             assert volume.name.get_unicode() == name
-            assert volume.boot.dos_type == (DOS7 if i and data else DOS3)
+            assert volume.boot.dos_type == (DOS7 if i else DOS3)
             assert device.block_bytes == 4096
-            if i and data:
+            assert disk.get_partition(i).part_blk.dos_env.max_transfer == 0x1FE00
+            if name == "state":
+                assert volume.get_path_name(FSString("Saves")).is_dir()
+            elif i and data:
+                assert volume.read_file(FSString("Games.info")) == b"icon"
                 slave = volume.get_path_name(FSString(title))
                 assert slave.get_file_data() == b"slave"
                 assert slave.get_meta_info().get_protect_str() == "-s--rwed"
@@ -63,23 +72,40 @@ def test_disk(tmp_path, with_data):
         raw.close()
 
 
+def test_fitted(tmp_path):
+    """The smallest disk holds the data, however many blocks its files need."""
+    source, data = tmp_path / "system", tmp_path / "data"
+    source.mkdir()
+    (data / "Games").mkdir(parents=True)
+    (data / "Games/large").write_bytes(bytes(40 * 2**20))
+    for i in range(600):
+        (data / f"Games/{i}").write_bytes(b"small")
+        (data / f"Games/{i}.uaem").write_text(
+            "----rwed 2023-01-01 00:00:00.00 \n", encoding="utf-8"
+        )
+    output = tmp_path / "disk.img"
+    create_disk(source, output, 0, data=data)
+    assert output.stat().st_size == fitted_mib(data) * 2**20
+    assert fitted_mib(data) - fitted_mib(None) == 45
+
+
 def test_rejections(tmp_path):
     """Invalid source, undersized image or existing output must fail safely."""
     source = tmp_path / "system"
     output = tmp_path / "disk.img"
     with pytest.raises(NotADirectoryError):
-        create_disk(source, output, 512)
+        create_disk(source, output, 768)
     source.mkdir()
     with pytest.raises(ValueError):
-        create_disk(source, output, 305)
+        create_disk(source, output, 513)
     with pytest.raises(ValueError):
-        create_disk(source, source / "disk.img", 512)
+        create_disk(source, source / "disk.img", 768)
     (source / "link").symlink_to(source)
     with pytest.raises(ValueError):
-        create_disk(source, output, 512)
+        create_disk(source, output, 768)
     output.write_bytes(b"original")
     with pytest.raises(FileExistsError):
-        create_disk(source, output, 512)
+        create_disk(source, output, 768)
     assert output.read_bytes() == b"original"
 
 
@@ -90,7 +116,7 @@ def test_case_collision(tmp_path):
     (source / "File").touch()
     (source / "file").touch()
     with pytest.raises(FSError):
-        create_disk(source, tmp_path / "disk.img", 512)
+        create_disk(source, tmp_path / "disk.img", 768)
     assert list(tmp_path.iterdir()) == [source]
 
 
@@ -106,7 +132,7 @@ def test_overlay(tmp_path):
     (overlay / "C").mkdir()
     (overlay / "C/FuriaTune").write_bytes(b"utility")
     image = tmp_path / "system.img"
-    create_disk(source, image, 512, overlay)
+    create_disk(source, image, 768, overlay)
     assert original.read_bytes() == b"old"
     raw = RawBlockDevice(str(image), read_only=True)
     raw.open()

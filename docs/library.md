@@ -29,7 +29,7 @@ Older filesystems limit names to 30 characters, which cuts `.slave` short for 25
 make selection PROFILE=a600-furia-ecsv2 COLLECTION=/private/library \
     KICKSTARTS=/private/runtime/Kickstarts PREFER=a600.img
 make install PROFILE=a600-furia-ecsv2 DATA="$PWD/build/a600-furia-ecsv2-data" \
-    WHDLOAD=/private/runtime SIZE_MIB=8192
+    WHDLOAD=/private/runtime SIZE_MIB=30000
 ```
 
 [platforms.toml](../platforms.toml) gives the chipset and memory of each profile. The A600 profiles assume 2 MiB of chip RAM, which needs a trapdoor expansion. Lower `chip_kib` to 1024 without one. A title is included when at least one of its slaves fits, going by the AGA flag, chip RAM, expansion RAM and Kickstart in the slave header. Without `KICKSTARTS` the Kickstart is not checked. The header cannot show every incompatibility, such as a game which fails on a 68060.

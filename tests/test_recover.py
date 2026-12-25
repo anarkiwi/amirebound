@@ -33,7 +33,7 @@ def test_recovery(tmp_path):
     (folder / "Example.Slave").write_bytes(blob)
     (folder / "Sample").write_bytes(b"data")
     image = tmp_path / "image.img"
-    create_disk(system, image, 310, data=data)
+    create_disk(system, image, 0, data=data)
     output = tmp_path / "extracted"
     main([str(image), str(output)])
     entry, other = map(
@@ -67,7 +67,7 @@ def test_missing_partition(tmp_path):
     system = tmp_path / "sys"
     system.mkdir()
     image = tmp_path / "test.img"
-    create_disk(system, image, 310)
+    create_disk(system, image, 0)
     with pytest.raises(OSError, match="partition"):
         recover(image, tmp_path / "failed", "missing")
     assert set(tmp_path.iterdir()) == {image, system}

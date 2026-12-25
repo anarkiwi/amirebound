@@ -98,7 +98,7 @@ def test_traversal(tmp_path):
 def test_pack(tmp_path):
     system = tmp_path / "sys"
     image = tmp_path / "disk.img"
-    args = ["pack", str(system), str(image), "--size-mib", "512"]
+    args = ["pack", str(system), str(image), "--size-mib", "768"]
     with pytest.raises(SystemExit):
         app.main(args)
     app.write(system, "S/Startup-Sequence", b"LoadWB\n")
@@ -123,19 +123,8 @@ def test_whdload(tmp_path):
         package.return_value.read.side_effect = lambda name: name.encode()
         app.install_whdload(source, target)
     assert (target / "C/WHDLoad").read_bytes() == b"WHDLoad/C/WHDLoad"
-    assert (target / "S/WHDLoad.prefs").read_bytes() == b"SavePath=flash2:Saves\n"
+    assert (target / "S/WHDLoad.prefs").read_bytes() == b"SavePath=state:Saves\n"
     assert (target / "Devs/Kickstarts/kick34005.A500").read_bytes() == b"rom"
-
-
-def test_missing_saves(tmp_path):
-    with pytest.raises(ValueError, match="Saves"):
-        app.build_image(
-            tmp_path,
-            "a600-furia",
-            tmp_path / "card.img",
-            1024,
-            options=app.Options(tmp_path, tmp_path),
-        )
 
 
 def test_fast_softieee(tmp_path):
@@ -185,7 +174,7 @@ def test_fast_fpu(tmp_path):
 
 
 def test_fast_fpu_options(tmp_path):
-    args = ["--archive", str(tmp_path), "--size-mib", "512", str(tmp_path / "out")]
+    args = ["--archive", str(tmp_path), "--size-mib", "768", str(tmp_path / "out")]
     with patch("amirebound.verify"), patch("amirebound.build_image") as build:
         app.main(["install", "cd32-tf360", "--fast-fpu", *args])
         assert build.call_args.kwargs["options"].fpu == app.FAST_FPU
