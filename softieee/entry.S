@@ -1,4 +1,4 @@
-| Library header, per-opener bases and register glue for softieee.c.
+| Library header, per-opener bases for the functions of glue.S.
 	.equ	LIBRARY_SIZE, 232
 	.equ	OPEN_COUNT, 32
 	.equ	NEGATIVE_SIZE, 16
@@ -23,14 +23,6 @@
 
 	.macro	function name
 	.word	\name\()_entry-vectors
-	.endm
-
-	.macro	glue name
-\name\()_entry:
-	movem.l	%d0-%d1/%a0-%a1/%a6,-(%sp)
-	jbsr	\name
-	lea	20(%sp),%sp
-	rts
 	.endm
 
 	.section .text.start,"ax"
@@ -215,25 +207,3 @@ Null_entry:
 
 	exchange SetFPCR, FPCR
 	exchange SetFPSR, FPSR
-
-	.irp	name, ExtFloor,ExtCeil
-	glue	\name
-	.endr
-	.irp	name, ExtMod,ExtRem,ExtGetExp,ExtGetMan
-	glue	\name
-	.endr
-	.irp	name, ExtMoveCR,ExtScale,ExtSglMul,ExtSglDiv,ExtAtan,ExtSin,ExtCos
-	glue	\name
-	.endr
-	.irp	name, ExtTan,ExtSinCos,ExtSinh,ExtCosh,ExtTanh,ExtExp,ExtLog,ExtPow
-	glue	\name
-	.endr
-	.irp	name, ExtSqrt,ExtAsin,ExtAcos,ExtLog10
-	glue	\name
-	.endr
-	.irp	name, ExtToPacked,PackedToExt,ExtAtan2,ExtAtanh,ExtLogXP1,ExtLog2,ExtExpM1
-	glue	\name
-	.endr
-	.irp	name, ExtTwoToX,ExtTenToX
-	glue	\name
-	.endr

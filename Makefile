@@ -21,10 +21,14 @@ ifneq ($(strip $(FAST_SOFTIEEE)),)
 CPU_ARG = --fast-softieee
 endif
 
+ifneq ($(strip $(FAST_FPU)),)
+FPU_ARG = --fast-fpu
+endif
+
 .PHONY: install image check prepare pack softieee test
 install: image
 	mkdir -p "$(OUTPUT)"
-	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(DATA_MOUNT) $(WHD_MOUNT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) $(WHD_ARG) $(CPU_ARG)
+	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(DATA_MOUNT) $(WHD_MOUNT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) $(WHD_ARG) $(CPU_ARG) $(FPU_ARG)
 
 image:
 	docker build -t $(IMAGE) .

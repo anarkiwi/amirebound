@@ -133,3 +133,37 @@ def test_fast_softieee(tmp_path):
             app.main(["prepare", "a600-furia", str(tmp_path / "other"), *args])
     installed = kit / "overlay/Libs/softieee.library"
     assert installed.read_bytes() == b"clean room"
+
+
+def test_fast_fpu(tmp_path):
+    """The bundled emulator starts after SetPatch in place of the vendor one."""
+    program, system = tmp_path / "FastFPU", tmp_path / "system"
+    program.write_bytes(b"clean room")
+    script = b"Version >NIL:\nSetPatch >NIL:\nMount\n"
+    app.write(system, "S/Startup-Sequence", script)
+    app.write(tmp_path, "Libs/softieee.library", b"vendor")
+    app.write(tmp_path, "Libs/680x0.library", b"vendor")
+    app.write(tmp_path, "SoftIEEE", b"vendor")
+    app.replace_emulator(program, tmp_path)
+    assert not (tmp_path / "Libs/softieee.library").exists()
+    assert not (tmp_path / "SoftIEEE").exists()
+    assert (tmp_path / "Libs/680x0.library").exists()
+    assert (tmp_path / "C/FastFPU").read_bytes() == b"clean room"
+    startup = system / "S/Startup-Sequence"
+    app.start_emulator(startup)
+    assert startup.read_bytes() == script.replace(b"Mount", b"C:FastFPU\nMount")
+    startup.write_bytes(b"SetPatch QUIET\n")
+    with pytest.raises(ValueError, match="SetPatch"):
+        app.start_emulator(startup)
+
+
+def test_fast_fpu_options(tmp_path):
+    args = ["--archive", str(tmp_path), "--size-mib", "512", str(tmp_path / "out")]
+    with patch("amirebound.verify"), patch("amirebound.build_image") as build:
+        app.main(["install", "cd32-tf360", "--fast-fpu", *args])
+        assert build.call_args.kwargs["options"].fpu == app.FAST_FPU
+        assert build.call_args.kwargs["options"].softieee is None
+        with pytest.raises(SystemExit):
+            app.main(["install", "a600-furia", "--fast-fpu", *args])
+        with pytest.raises(SystemExit):
+            app.main(["install", "cd32-tf360", "--fast-fpu", "--fast-softieee", *args])

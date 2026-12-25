@@ -31,6 +31,8 @@ INSTALLERS = (
     "software/applications/ibrowse/IBrowse3.1-OS3.lha",
 )
 FAST_SOFTIEEE = Path(__file__).with_name("softieee.library")
+FAST_FPU = Path(__file__).with_name("FastFPU")
+SETPATCH = b"\nSetPatch >NIL:\n"
 CPU = ("68060.library", "680x0.library", "mmu.library", "softieee.library")
 PROFILES = {
     "a600-furia": (*BASE, FURIA, "roms/a600/3.2.1/ks-321-600-uae.bin"),
@@ -130,6 +132,7 @@ class Options(NamedTuple):
     data: Path | None = None
     whdload: Path | None = None
     softieee: Path | None = None
+    fpu: Path | None = None
 
 
 def prepare(archive, profile, destination, options=Options()):
@@ -146,8 +149,25 @@ def prepare(archive, profile, destination, options=Options()):
         if options.softieee is not None:
             vendor = kit / "overlay/Libs/softieee.library"
             vendor.write_bytes(options.softieee.read_bytes())
+        if options.fpu is not None:
+            replace_emulator(options.fpu, kit / "overlay")
         shutil.copyfile(archive / PROFILES[profile][-1], kit / "kickstart.rom")
         kit.rename(destination)
+
+
+def replace_emulator(program, overlay):
+    """Without its library, the CPU support does not start the vendor emulator."""
+    (overlay / "Libs/softieee.library").unlink()
+    (overlay / "SoftIEEE").unlink()
+    write(overlay, "C/FastFPU", program.read_bytes())
+
+
+def start_emulator(startup):
+    """Run the emulator as soon as SetPatch has set up the CPU."""
+    script = startup.read_bytes()
+    if script.count(SETPATCH) != 1:
+        raise ValueError(f"expected one SetPatch command in {startup}")
+    startup.write_bytes(script.replace(SETPATCH, SETPATCH + b"C:FastFPU\n"))
 
 
 def install_whdload(source, overlay):
@@ -188,6 +208,8 @@ def build_image(archive, profile, output, size_mib, *, options=Options()):
         verify_system(archive / BASE[1], system, machine)
         if machine == "cd32":
             install_extras(kit, system)
+        if options.fpu is not None:
+            start_emulator(system / "S/Startup-Sequence")
         create_disk(system, output, size_mib, kit / "overlay", options.data)
 
 
@@ -204,12 +226,20 @@ def main(args=None):
             command.add_argument("--size-mib", type=int, required=True)
         if action != "check":
             command.add_argument("destination", type=Path)
-            command.add_argument(
+            emulators = command.add_mutually_exclusive_group()
+            emulators.add_argument(
                 "--fast-softieee",
                 action="store_const",
                 const=FAST_SOFTIEEE,
                 help="replace the vendor softieee.library with the bundled one",
             )
+            if action == "install":
+                emulators.add_argument(
+                    "--fast-fpu",
+                    action="store_const",
+                    const=FAST_FPU,
+                    help="replace the vendor FPU emulator with the bundled one",
+                )
     pack = actions.add_parser("pack")
     pack.add_argument("source", type=Path)
     pack.add_argument("output", type=Path)
@@ -222,9 +252,10 @@ def main(args=None):
             parser.error("expected an installed system with S/Startup-Sequence")
         create_disk(opts.source, opts.output, opts.size_mib, opts.overlay, opts.data)
     else:
-        if opts.action != "check" and opts.fast_softieee:
+        fpu = getattr(opts, "fast_fpu", None)
+        if fpu or getattr(opts, "fast_softieee", None):
             if SOFTIEEE not in PROFILES[opts.profile]:
-                parser.error("--fast-softieee needs a profile with SoftIEEE")
+                parser.error("FPU emulation needs a profile with SoftIEEE")
         verify(opts.archive, opts.profile)
         if opts.action == "install":
             build_image(
@@ -232,7 +263,7 @@ def main(args=None):
                 opts.profile,
                 opts.destination,
                 opts.size_mib,
-                options=Options(opts.data, opts.whdload, opts.fast_softieee),
+                options=Options(opts.data, opts.whdload, opts.fast_softieee, fpu),
             )
         elif opts.action == "prepare":
             prepare(

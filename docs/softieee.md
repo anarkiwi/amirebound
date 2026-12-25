@@ -1,6 +1,6 @@
 # Fast SoftIEEE library
 
-`softieee/` contains a clean-room `softieee.library` for 68LC060 systems. It replaces only the arithmetic library. The vendor SoftIEEE program still traps FPU instructions and decodes them. The implementation is based on the published library interface, the Motorola manuals and black-box comparison. It contains no vendor code.
+`softieee/` contains a clean-room `softieee.library` for 68LC060 systems. It replaces only the arithmetic library. The vendor SoftIEEE program still traps FPU instructions and decodes them. [FastFPU](fastfpu.md) replaces both. The implementation is based on the published library interface, the Motorola manuals and black-box comparison. It contains no vendor code.
 
 ## Use
 
