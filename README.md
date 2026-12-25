@@ -13,4 +13,4 @@ make install PROFILE=cd32-tf360
 make test
 ```
 
-Images default to 1024 MiB in `build/`. Set `SIZE_MIB`, `ARCHIVE` and `OUTPUT` as needed. Add `FAST_SOFTIEEE=1` to a `cd32-tf360` build for the bundled [faster FPU emulation library](docs/softieee.md), or `FAST_FPU=1` to replace the whole emulator with [FastFPU](docs/fastfpu.md). See [installation and verification](docs/installation.md). Keep all generated files private.
+Images default to 1024 MiB in `build/`. Set `SIZE_MIB`, `ARCHIVE` and `OUTPUT` as needed. Add `FAST_SOFTIEEE=1` to a `cd32-tf360` build for the faster FPU emulation library of [fpu060](https://github.com/anarkiwi/fpu060), or `FAST_FPU=1` to replace the whole emulator with its FastFPU. See [installation and verification](docs/installation.md). Keep all generated files private.
