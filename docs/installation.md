@@ -42,7 +42,7 @@ The Python installer reads the licensed 3.2 CD and applies the cumulative 3.2.3 
 
 The installer checks Workbench files and the selected ROM modules against the publisher's InstallCheck manifests before adding profile software. It checks the PAL driver in its active location and excludes the temporary editor backup `T/ed-backup`. The distribution MD5 records are compatibility checks. The private SHA-256 manifest pins the input archives.
 
-The A600 uses the CPU libraries on the 3.2 MMULibs disk. FuriaTune is available in C. The CD32 uses libraries from MMULib 47.12, including softieee.library 40.7, and the standalone SoftIEEE executable. SetPatch loads the CPU support. No duplicate SoftIEEE launch is added. `FAST_SOFTIEEE=1` replaces softieee.library with the [bundled faster version](softieee.md).
+The A600 uses the CPU libraries on the 3.2 MMULibs disk. FuriaTune is available in C. The CD32 uses libraries from MMULib 47.12, including softieee.library 40.7, and the standalone SoftIEEE executable. SetPatch loads the CPU support. No duplicate SoftIEEE launch is added. `FAST_SOFTIEEE=1` replaces softieee.library with the [bundled faster version](softieee.md). `FAST_FPU=1` installs [FastFPU](fastfpu.md) in place of both SoftIEEE files and starts it after SetPatch.
 
 The CD32 uses the full Roadshow 1.15 installer payload, MUI 5, AmiSSL 6.2 and IBrowse 3.1 with the non-FPU JavaScript library. [IBrowse key eligibility](https://www.ibrowse.info/download.php) depends on the original license tier. Copying a 2.5 key does not grant a license upgrade.
 
