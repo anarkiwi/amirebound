@@ -1,0 +1,17 @@
+# Memory available to WHDLoad titles. fast_kib is the largest contiguous block of
+# fast RAM, because WHDLoad allocates expansion memory in one piece.
+
+[a600-furia]
+aga = false
+chip_kib = 2048
+fast_kib = 8192
+
+[a600-furia-ecsv2]
+aga = false
+chip_kib = 2048
+fast_kib = 8192
+
+[cd32-tf360]
+aga = true
+chip_kib = 2048
+fast_kib = 65536

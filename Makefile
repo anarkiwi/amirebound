@@ -29,7 +29,12 @@ ifneq ($(strip $(ROUND_INTEGERS)),)
 FPU_ARG += --round-integers
 endif
 
-.PHONY: install image check prepare pack test
+ifneq ($(strip $(KICKSTARTS)),)
+KICKSTART_MOUNT = --mount "type=bind,src=$(KICKSTARTS),dst=/kickstarts,readonly"
+KICKSTART_ARG = --kickstarts /kickstarts
+endif
+
+.PHONY: install image check prepare pack test collection selection
 install: image
 	mkdir -p "$(OUTPUT)"
 	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(DATA_MOUNT) $(WHD_MOUNT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) $(WHD_ARG) $(CPU_ARG) $(FPU_ARG)
@@ -46,6 +51,22 @@ prepare: image
 
 pack: image
 	$(RUN) $(OUT) $(DATA_MOUNT) $(IMAGE) pack /out/$(PROFILE)/system /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) --overlay /out/$(PROFILE)/overlay
+
+LIBRARY = $(RUN) --tmpfs /tmp:mode=1777,exec --entrypoint python
+
+collection: image
+	mkdir -p "$(COLLECTION)" "$(OUTPUT)/work"
+	$(LIBRARY) -e TMPDIR=/work --mount "type=bind,src=$(OUTPUT)/work,dst=/work" \
+		--mount "type=bind,src=$(COLLECTION),dst=/collection" \
+		$(foreach s,$(SOURCES),--mount "type=bind,src=$(s),dst=/sources/$(notdir $(s)),readonly") \
+		$(IMAGE) library.py import /collection $(foreach s,$(SOURCES),"/sources/$(notdir $(s))")
+
+selection: image
+	mkdir -p "$(OUTPUT)"
+	$(LIBRARY) --mount "type=bind,src=$(COLLECTION),dst=/collection,readonly" $(OUT) \
+		$(KICKSTART_MOUNT) \
+		$(IMAGE) library.py select /collection $(PROFILE) /out/$(PROFILE)-data \
+		$(KICKSTART_ARG) $(if $(PREFER),--prefer "$(PREFER)")
 
 test:
 	docker build --target test -t amirebound:test .
