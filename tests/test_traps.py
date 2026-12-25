@@ -4,11 +4,27 @@ import itertools
 import os
 import random
 import struct
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
 
-from softieee import harness
+from oracles import (
+    FLOATS,
+    INEX2,
+    NEGATIVE,
+    TO_ZERO,
+    ZERO,
+    accrue,
+    arithmetic,
+    narrow,
+    pairs,
+    rounded,
+    to_integer,
+)
+
+from softieee import harness, trapcost
+from softieee.cycles import EXCEPTION, MISPREDICTED, RETURN, Estimator
 from softieee.harness import Call, decode, encode, raw
 from softieee.traps import (
     CODE,
@@ -90,8 +106,9 @@ BASE, POINTER, TARGET = DATA + 0x100, DATA + 0x140, DATA + 0x300
 VALUES = [encode(v) for v in (0.75, -0.3, 1.5, 0, -2, 100.25)]
 
 
-@pytest.fixture(scope="module", name="emulator")
+@pytest.fixture(name="emulator")
 def fixture_emulator():
+    """Start afresh, as the processor is global to the process."""
     return Emulator(BUILD / "FastFPU.elf")
 
 
@@ -400,6 +417,153 @@ def test_conditional_traps(emulator):
         assert (after.format, after.address) == (0x201C, CODE)
 
 
+def operand(rng, kind, value):
+    """Return an operand of a format near a finite extended value, and its bytes."""
+    if kind in "rx":
+        return value, value
+    code = CODES[kind]
+    if kind in "lwb":
+        bits = 8 * SIZES[kind]
+        number = rng.getrandbits(bits) - 2 ** (bits - 1) >> rng.randrange(bits)
+        return encode(number), struct.pack(code, number)
+    name = {"s": "Single", "d": "Double"}[kind]
+    data, _ = narrow(decode(value), value[0] >> 7, name, TO_ZERO)
+    number = struct.unpack(code, data)[0]
+    return encode(Fraction(number), data[0] >> 7), data
+
+
+def trap(emulator, kind, operation, source, **changes):
+    """Run an operation whose source is register fp1, or memory, on fp0."""
+    first, second, data = source
+    before = machine(fp=registers(first, second), **changes)
+    extension, ea = 1 << 10, 0
+    if kind != "r":
+        before.memory = {BASE: data}
+        extension, ea = 0x4000 | FORMATS.index(kind) << 10, 0x12
+    code = command(extension | operation, ea)
+    return before, emulator.run(code, before, Frame(BASE))
+
+
+ARITHMETIC = {0x20: "Div", 0x22: "Add", 0x23: "Mul", 0x28: "Sub"}
+
+
+@pytest.mark.parametrize("fixed", (0, 0x40, 0x44))
+@pytest.mark.parametrize("operation", ARITHMETIC)
+@pytest.mark.parametrize("kind", "rxsdlwb")
+def test_arithmetic_is_correctly_rounded(emulator, kind, operation, fixed):
+    """Add, subtract, multiply and divide by registers and by memory."""
+    rng = random.Random(f"{kind}{operation}")
+    for x, y, fpcr in pairs(f"{kind}{operation}{fixed}", 600):
+        source = (x, *operand(rng, kind, y))
+        old = rng.choice((0, 0x0F55FF08))
+        run = trap(emulator, kind, operation | fixed, source, fpcr=fpcr, fpsr=old)
+        if fixed:
+            fpcr = FIXED[operation | fixed][1] | fpcr & 0x30
+        value, status = arithmetic(ARITHMETIC[operation], *source[:2], fpcr)
+        status |= old & 0x00FF00F8
+        expect(*run, fp=registers(value, source[1]), fpsr=status, fpiar=CODE)
+
+
+def one_operand(x, y, fpcr):
+    """Return fp0 and the status after operations on y, by operation."""
+    value, sign, left = decode(y), y[0] >> 7, decode(x)
+    whole = to_integer(value, TO_ZERO)
+    inexact = 0 if whole == value else INEX2
+    less = left < value or left == value and x[0] >> 7
+    return {
+        0x00: rounded(value, fpcr, sign),
+        0x03: rounded(Fraction(whole), fpcr, sign, extra=inexact),
+        0x18: rounded(abs(value), fpcr),
+        0x1A: rounded(-value, fpcr, sign ^ 1),
+        0x38: (x, (ZERO if left == value else 0) | (NEGATIVE if less else 0)),
+        0x3A: (x, (0 if value else ZERO) | (NEGATIVE if sign else 0)),
+    }
+
+
+@pytest.mark.parametrize("kind", "rxsdlwb")
+def test_one_operand_and_comparisons(emulator, kind):
+    """Copy, negate, truncate and compare registers and memory."""
+    rng = random.Random(kind)
+    for x, y, fpcr in pairs(kind, 1200):
+        source = (x, *operand(rng, kind, y))
+        for code, (result, status) in one_operand(*source[:2], fpcr).items():
+            before, after = trap(emulator, kind, code, source, fpcr=fpcr)
+            fp = registers(result, source[1])
+            expect(before, after, fp=fp, fpsr=status, fpiar=CODE)
+
+
+@pytest.mark.parametrize("kind", FLOATS)
+def test_stores_are_correctly_rounded(emulator, kind):
+    extension = {"Single": 0x6400, "Double": 0x7400}[kind]
+    size = {"Single": 4, "Double": 8}[kind]
+    for x, _, fpcr in pairs(kind, 3000):
+        before = machine(fpcr=fpcr, fpsr=NEGATIVE, fp=registers(x))
+        before.memory = {BASE - 4: bytes(size + 8)}
+        data, status = narrow(decode(x), x[0] >> 7, kind, fpcr & 0x30)
+        after = emulator.run(command(extension, 0x12), before, Frame(BASE))
+        memory = {BASE - 4: bytes(4) + data + bytes(4)}
+        expect(before, after, memory=memory, fpsr=accrue(NEGATIVE | status), fpiar=CODE)
+
+
+@pytest.mark.parametrize("kind", "lwb")
+def test_integer_stores(emulator, kind):
+    """Truncate or saturate, for unnormalized operands as well."""
+    limit = 2 ** (8 * SIZES[kind] - 1)
+    values = [x for x, _, _ in pairs(kind, 1500)]
+    values += [
+        encode(s * limit + Fraction(n, 4)) for n in range(-9, 10) for s in (-1, 0, 1)
+    ]
+    values += [raw(0x3FFF + 10, n << 52, n & 1) for n in (1, 2, 3, 200, 255)]
+    values += [raw(0, 1), raw(0x3FFF, 1, 1)]
+    for x in values:
+        exact = decode(x)
+        whole = to_integer(exact, TO_ZERO)
+        status = 0 if whole == exact else INEX2
+        if not -limit <= whole < limit:
+            whole, status = (-limit if whole < 0 else limit - 1), 0x2000
+        before = machine(fpsr=NEGATIVE, fp=registers(x))
+        before.memory = {BASE - 4: bytes(12)}
+        extension = 0x6000 | FORMATS.index(kind) << 10
+        after = emulator.run(command(extension, 0x12), before, Frame(BASE))
+        data = struct.pack(CODES[kind], whole).ljust(8, b"\0")
+        memory = {BASE - 4: bytes(4) + data}
+        status = accrue(NEGATIVE | status)
+        expect(before, after, memory=memory, fpsr=status, fpiar=CODE)
+
+
+def test_register_lists_at_an_address(emulator):
+    """Lists that do not step keep the address register."""
+    for ea, words, address in ((0x12, "", BASE), (0x2A, "fff0", BASE - 16)):
+        for bits in (0x80, 0x01, 0xA5, 0xFF):
+            chosen = [i for i in range(8) if bits << i & 0x80]
+            before = machine(fp=[encode(1000 + i) for i in range(8)])
+            data = b"".join(encode(-1 - i) for i in chosen)
+            before.memory = {address: data}
+            code = command(0xD000 | bits, ea) + bytes.fromhex(words)
+            frame = Frame(address, len(code))
+            fp = [encode(-1 - i) if i in chosen else x for i, x in enumerate(before.fp)]
+            pc = CODE + len(code)
+            expect(before, emulator.run(code, before, frame), fp=fp, pc=pc)
+            code = command(0xF000 | bits, ea) + bytes.fromhex(words)
+            data = b"".join(before.fp[i] for i in chosen)
+            after = emulator.run(code, before, frame)
+            expect(before, after, memory={address: data}, pc=pc)
+
+
+def test_register_lists_on_the_user_stack(emulator):
+    data = encode(5) + encode(6)
+    before = machine(memory={USER_STACK - 24: bytes(24)})
+    before.fp[2:4] = encode(5), encode(6)
+    after = emulator.run(command(0xE00C, 0x27), before)
+    lower = before.a[:7] + [USER_STACK - 24]
+    expect(before, after, a=lower, memory={USER_STACK - 24: data})
+    before = machine(memory={USER_STACK: data})
+    after = emulator.run(command(0xD030, 0x1F), before)
+    upper = before.a[:7] + [USER_STACK + 24]
+    fp = before.fp[:2] + [encode(5), encode(6)] + before.fp[4:]
+    expect(before, after, a=upper, fp=fp)
+
+
 @pytest.mark.parametrize("dynamic", (True, False))
 @pytest.mark.parametrize("word,ea", ((0xD000, 0x1A), (0xF000, 0x1A), (0xE000, 0x22)))
 def test_register_lists(emulator, word, ea, dynamic):
@@ -650,9 +814,8 @@ STUBS = {
     "arguments,flags",
     ((b"\n", 0xB0), (b"hidden \n", 0x80), (b"HIDDEN\n", 0x80), (b"HIDE\n", 0xB0)),
 )
-def test_installation(arguments, flags):
+def test_installation(emulator, arguments, flags):
     """The program takes over both vectors, stays loaded and reports an FPU."""
-    emulator = Emulator(BUILD / "FastFPU.elf")
     memory = emulator.raw.mem
     for offset, code in STUBS.items():
         target = 0x3000 - offset // 6 * 16
@@ -676,11 +839,60 @@ def test_installation(arguments, flags):
 
 
 @pytest.mark.parametrize("flags", (0x0F, 0xF0))
-def test_unsuitable_processors_are_refused(flags):
-    emulator = Emulator(BUILD / "FastFPU.elf")
+def test_unsuitable_processors_are_refused(emulator, flags):
     memory = emulator.raw.mem
     memory.w_block(EXEC - 552, bytes.fromhex("70004e75"))
     memory.w16(ATTENTION, flags)
     before = emulator.read(0, 256)
     assert emulator.call("install", DATA, EXEC) == 20
     assert (emulator.read(0, 256), memory.r16(ATTENTION)) == (before, flags)
+
+
+def estimate(instructions, trace):
+    """Estimate a trace of two-byte instructions, given by number."""
+    program = Estimator(lambda address: (2, instructions[address // 2]))
+    return program.cycles([2 * n for n in trace]) - EXCEPTION
+
+
+@pytest.mark.parametrize(
+    "cycles,program",
+    (
+        (1, ("add.l D0,D1", "add.l D2,D3")),
+        (2, ("add.l D0,D1", "add.l D1,D2")),
+        (1, ("move.l D0,D1", "add.l D1,D2")),
+        (2, ("move.l (A0),D1", "move.l (A1),D2")),
+        (2, ("addx.l D0,D1", "addx.l D2,D3")),
+        (4, ("adda.l D0,A1", "move.l (A1),D2")),
+        (3, ("movea.l (A0),A1", "move.l (A1),D2")),
+        (5, ("add.l D0,D1", "move.l (A0,D1.l*8),D2")),
+        (4, ("add.l D0,D1", "move.l (A0,D1.l*4),D2")),
+        (2, ("lea (4,A0),A1", "move.l (A1),D2")),
+        (2 + RETURN, ("movem.l (A7)+,D0-D1", "rte")),
+        (24, ("mulu.w D0,D1", "divu.w D0,D1")),
+    ),
+)
+def test_cycle_rules(cycles, program):
+    assert estimate(program, range(len(program))) == cycles
+
+
+def test_branches_are_predicted_from_their_history():
+    program = Estimator(lambda address: (2, ("beq $10", "moveq #0,D0")[address // 16]))
+    costs = [program.cycles([0, 16]) - EXCEPTION for _ in range(3)]
+    assert costs == [MISPREDICTED + 1, 1, 1]
+
+
+def test_cost_of_every_form(emulator):
+    rows = trapcost.measure(emulator, 4)
+    assert len(rows) == len(trapcost.FORMS) + 1
+    for instructions, cycles in rows:
+        assert 40 < instructions < 3000 and cycles > EXCEPTION + RETURN
+
+
+def test_cost_table(capsys):
+    build = str(BUILD / "FastFPU.elf")
+    trapcost.main([build, build, "--count", "4"])
+    rows = capsys.readouterr().out.splitlines()[2:]
+    assert len(rows) == len(trapcost.FORMS) + 1
+    for row in rows:
+        cells = row.split("|")[2:-1]
+        assert cells[0] == cells[1] and cells[2] == cells[3]

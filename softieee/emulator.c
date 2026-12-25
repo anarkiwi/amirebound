@@ -67,7 +67,7 @@ enum { OLDEST_DOS = 37, HAS_68060 = 0x80, HAS_FPU = 0x70, FAILED = 20 };
 
 extern const char trap_return[], trampoline[], replace_vectors[];
 extern const u16 truth[16];
-int execute(state *, context *, u32 instruction);
+int execute(state *, context *);
 
 const char version[] = "$VER: FastFPU 1.0 (25.12.2026) amirebound";
 const char context_name[] = "FPU context";
@@ -396,7 +396,7 @@ void *emulate(state *s) {
       complete_frame(s, pc, word);
     pc = (const u16 *)s->next;
     fpreg *target = &c->fp[word >> 7 & 7], before = *target;
-    valid = !execute(s, c, opcode << 16 | word);
+    valid = !execute(s, c);
     u32 raised = c->fpcr & c->fpsr & 0x7f00;
     if (!valid || !raised)
       break;

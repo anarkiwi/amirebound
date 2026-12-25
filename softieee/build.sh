@@ -11,5 +11,5 @@ compile() {
         -nostdlib -Wall -Wextra -Werror -I"$output" -Wl,-q,-T,library.ld,-e,_start,--build-id=none "$@"
 }
 compile -o "$output/softieee.elf" entry.S glue.S basic.S softieee.c
-compile -o "$output/FastFPU.elf" start.S handler.S emulator.c glue.S basic.S softieee.c
+compile -o "$output/FastFPU.elf" start.S handler.S emulator.c softieee.c
 compile -o "$output/driver.elf" driver.S
