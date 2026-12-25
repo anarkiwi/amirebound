@@ -116,9 +116,12 @@ def test_build(tmp_path, profile):
         "amirebound.verify_system"
     ) as verify, patch("amirebound.install_extras") as extras, patch(
         "amirebound.create_disk"
-    ) as pack:
+    ) as pack, patch(
+        "amirebound.install_diagnostics"
+    ) as diagnostics:
         amirebound.build_image(tmp_path, profile, tmp_path / "card.img", 1024)
         assert extras.called == (profile == "cd32-tf360")
+        assert diagnostics.called
         assert pack.call_args.args[0] == verify.call_args.args[1]
         verify.side_effect = ValueError("mismatch")
         with pytest.raises(ValueError, match="mismatch"):
