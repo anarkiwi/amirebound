@@ -38,7 +38,9 @@ find hardware licenses os roms software -type f -exec sha256sum {} + > manifests
 
 ## Installation choices
 
-The Python installer reads the licensed 3.2 CD and applies the cumulative 3.2.3 update directly. It uses the distribution disks to assemble the English PAL hard-drive installation, including GlowIcons, the hard-drive startup scripts, compressed updates, PAL monitor and machine-specific ROM modules. It preserves Amiga file protection using FS-UAE sidecars while staging. With the existing physical ROMs, loading updated modules can cause an extra startup reset.
+The Python installer reads the licensed 3.2 CD and applies the cumulative 3.2.3 update directly. It uses the distribution disks to assemble the English PAL hard-drive installation, including GlowIcons, the hard-drive startup scripts, compressed updates, PAL monitor and machine-specific ROM modules. It preserves Amiga file protection using FS-UAE sidecars while staging. With physical ROMs older than 3.2.3, loading updated modules can cause extra startup resets.
+
+For an A600 EPROM, burn `ks-323-600-real.bin` from `roms/a600/3.2.3/` in the private archive to a 27C400 without further byte swapping. The `ks-323-600-uae.bin` image beside it is the same ROM in emulator byte order. Both come from `Update3.2.3/ROMs/` in the 3.2.3 update.
 
 The installer checks Workbench files and the selected ROM modules against the publisher's InstallCheck manifests before adding profile software. It checks the PAL driver in its active location and excludes the temporary editor backup `T/ed-backup`. The distribution MD5 records are compatibility checks. The private SHA-256 manifest pins the input archives.
 
