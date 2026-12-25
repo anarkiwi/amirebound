@@ -61,7 +61,7 @@ A trapped instruction also pays for the SoftIEEE exception handler, which this l
 | `fmove.s` to memory | 1.5 |
 | `fsin` | 1.9 |
 
-The library has not been timed on a physical 68LC060. FS-UAE 3.1.66 builds the wrong stack frame for the 68060 floating-point disabled exception. It stacks the faulting PC in place of the next PC and changes `(An)+` and `-(An)` registers too early. Unpatched, it can hang FPU programs with either library.
+The library has not been timed on a physical 68LC060. FS-UAE 3.1.66 builds the wrong stack frame for the 68060 floating-point disabled exception. It stacks the faulting PC in place of the next PC and changes `(An)+` and `-(An)` registers too early. It also does not trap FPU stores to data registers, which then receive zero. Unpatched, it can hang FPU programs with either library.
 
 ## Differences from 40.7
 

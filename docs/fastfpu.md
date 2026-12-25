@@ -33,18 +33,19 @@ Each task gets its own FPU registers when it first uses the FPU. They are in the
 
 ## Speed
 
-These are timed loops of an earlier version, 200,000 iterations each with extended operands in a patched FS-UAE, less the loop overhead. The emulator is not cycle accurate, so treat the ratios as estimates for real hardware.
+These are timed loops of 200,000 iterations with extended operands in a patched FS-UAE, less the loop overhead. The emulator is not cycle accurate, so treat the ratios as estimates for real hardware.
 
 | Instruction | Speedup over SoftIEEE |
 |---|--:|
-| `fcmp` | 6.5 |
-| `fadd` | 6.0 |
-| `fintrz` | 5.9 |
-| `fdiv` | 4.9 |
-| `fmul` | 4.3 |
-| `fmove.s` to memory | 3.7 |
-| `fsqrt` | 2.7 |
-| `fsin` | 2.6 |
+| `fcmp` | 7.5 |
+| `fintrz` | 6.5 |
+| `fadd` | 6.3 |
+| `fdiv` | 5.1 |
+| `fmul` | 5.0 |
+| `fmove.s` to memory | 4.4 |
+| `fmove.l` to a data register | 3.5 |
+| `fsqrt` | 3.0 |
+| `fsin` | 2.8 |
 
 Compare the cost of whole traps between builds with
 
@@ -95,8 +96,9 @@ python -m softieee.trapcost REFERENCE.elf build/softieee/FastFPU.elf
 ## Limits
 
 - It has not been tested on a physical 68LC060.
+- `fmove.l`, `fmove.w` and `fmove.b` to an integer truncate, as with SoftIEEE. A real FPU rounds by the FPCR mode.
 - Instructions are emulated in supervisor mode. Interrupts stay enabled, but tasks are not switched during an instruction. The elementary functions take longest.
 - Supervisor code that uses the FPU in a task without FPU registers shares one set of registers.
 - MuRedox needs `softieee.resource` and does not work with it.
 - MuForce attributes an invalid access by an FPU instruction to the emulator.
-- Unpatched FS-UAE 3.1.66 builds the wrong exception frame for a 68LC060. See [the library notes](softieee.md#speed).
+- Unpatched FS-UAE 3.1.66 builds the wrong exception frame for a 68LC060 and does not trap FPU stores to data registers. See [the library notes](softieee.md#speed).
