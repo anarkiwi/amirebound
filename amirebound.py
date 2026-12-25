@@ -32,6 +32,7 @@ INSTALLERS = (
 )
 FAST_SOFTIEEE = Path(__file__).with_name("softieee.library")
 FAST_FPU = Path(__file__).with_name("FastFPU")
+ROUNDING_FPU = Path(__file__).with_name("FastFPU-rounding")
 SETPATCH = b"\nSetPatch >NIL:\n"
 CPU = ("68060.library", "680x0.library", "mmu.library", "softieee.library")
 PROFILES = {
@@ -213,6 +214,19 @@ def build_image(archive, profile, output, size_mib, *, options=Options()):
         create_disk(system, output, size_mib, kit / "overlay", options.data)
 
 
+def select_fpu(parser, opts):
+    """Return the bundled emulator to install, if any."""
+    fpu = getattr(opts, "fast_fpu", None)
+    if getattr(opts, "round_integers", False):
+        if not fpu:
+            parser.error("--round-integers needs --fast-fpu")
+        fpu = ROUNDING_FPU
+    if fpu or getattr(opts, "fast_softieee", None):
+        if SOFTIEEE not in PROFILES[opts.profile]:
+            parser.error("FPU emulation needs a profile with SoftIEEE")
+    return fpu
+
+
 def main(args=None):
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
@@ -240,6 +254,11 @@ def main(args=None):
                     const=FAST_FPU,
                     help="replace the vendor FPU emulator with the bundled one",
                 )
+                command.add_argument(
+                    "--round-integers",
+                    action="store_true",
+                    help="let --fast-fpu round integer stores like a real FPU",
+                )
     pack = actions.add_parser("pack")
     pack.add_argument("source", type=Path)
     pack.add_argument("output", type=Path)
@@ -252,10 +271,7 @@ def main(args=None):
             parser.error("expected an installed system with S/Startup-Sequence")
         create_disk(opts.source, opts.output, opts.size_mib, opts.overlay, opts.data)
     else:
-        fpu = getattr(opts, "fast_fpu", None)
-        if fpu or getattr(opts, "fast_softieee", None):
-            if SOFTIEEE not in PROFILES[opts.profile]:
-                parser.error("FPU emulation needs a profile with SoftIEEE")
+        fpu = select_fpu(parser, opts)
         verify(opts.archive, opts.profile)
         if opts.action == "install":
             build_image(

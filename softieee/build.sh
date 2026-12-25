@@ -12,4 +12,5 @@ compile() {
 }
 compile -o "$output/softieee.elf" entry.S glue.S basic.S softieee.c
 compile -o "$output/FastFPU.elf" start.S handler.S emulator.c softieee.c
+compile -DROUND_INTEGERS -o "$output/FastFPU-rounding.elf" start.S handler.S emulator.c softieee.c
 compile -o "$output/driver.elf" driver.S
