@@ -5,6 +5,7 @@ Build private raw AmigaOS 3.2.3 flash images from licensed installation media wi
 | Profile | Hardware | Installed software |
 |---|---|---|
 | `a600-furia` | A600, Furia | English PAL Workbench, 68020 support, FuriaTune, offline |
+| `a600-furia-ecsv2` | A600, Furia, Indivision ECS V2, PCMCIA CompactFlash | As above, plus the Indivision tools and a `CF0` drive |
 | `cd32-tf360` | CD32, TF360, 68LC060 | MMULib, SoftIEEE, SLIP, Roadshow 1.15, MUI, AmiSSL 6.2, IBrowse 3.1 |
 
 ```sh

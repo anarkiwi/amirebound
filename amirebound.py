@@ -19,6 +19,24 @@ from media import prepare_media
 
 BASE = ("os/3.2/AmigaOS-3.2-full.lha", "os/3.2/AmigaOS-3.2.3.lha")
 FURIA = "hardware/furia/ft_140304.lha"
+INDIVISION = "hardware/indivision-ecsv2/IndivisionECSv2-1.9.zip"
+PCMCIA = "hardware/pcmcia-cf/cfd-1.27-fat95.zip"
+ECSV2 = {
+    INDIVISION: {
+        "IndiVision": "System/IndiVision",
+        "IndiVision.info": "System/IndiVision.info",
+        "IndiVision/default.conf": "Prefs/Env-Archive/IndivisionECSv2.conf",
+    },
+    PCMCIA: {
+        "CFD/C": "C",
+        "CFD/DEVS/compactflash.device": "Devs/compactflash.device",
+        "CFD/DEVS/CF0": "Devs/DOSDrivers/CF0",
+        "CFD/DEVS/CF0.info": "Devs/DOSDrivers/CF0.info",
+        "CFD/def_CF0.info": "Prefs/Env-Archive/Sys/def_CF0.info",
+        "FAT95/L/FAT95": "L/fat95",
+    },
+}
+A600_ROM = "roms/a600/3.2.1/ks-321-600-uae.bin"
 SLIP = "software/network/slip/tf3xxx_slip.zip"
 KEY = "licenses/ibrowse/IBrowse25Key"
 ROADSHOW = "software/network/roadshow/Roadshow.lha"
@@ -36,7 +54,8 @@ ROUNDING_FPU = Path(__file__).with_name("FastFPU-rounding")
 SETPATCH = b"\nSetPatch >NIL:\n"
 CPU = ("68060.library", "680x0.library", "mmu.library", "softieee.library")
 PROFILES = {
-    "a600-furia": (*BASE, FURIA, "roms/a600/3.2.1/ks-321-600-uae.bin"),
+    "a600-furia": (*BASE, FURIA, A600_ROM),
+    "a600-furia-ecsv2": (*BASE, FURIA, *ECSV2, A600_ROM),
     "cd32-tf360": (
         *BASE,
         SLIP,
@@ -108,11 +127,22 @@ def cpu_files(archive, overlay):
         write(overlay, "SoftIEEE", lhafile.Lhafile(stream).read("SoftIEEE/SoftIEEE"))
 
 
+def install_members(source, members, overlay):
+    """Copy the listed files, and the files of listed directories, from a zip."""
+    with zipfile.ZipFile(source) as package:
+        for member, target in members.items():
+            names = [n for n in package.namelist() if n.startswith(member + "/")]
+            for name in names or [member]:
+                write(overlay, target + name.removeprefix(member), package.read(name))
+
+
 def accessories(archive, kit, profile):
     overlay = kit / "overlay"
-    if profile == "a600-furia":
+    if profile.startswith("a600-"):
         with (archive / FURIA).open("rb") as stream:
             write(overlay, "C/FuriaTune", lhafile.Lhafile(stream).read("furiatune"))
+        for name in ECSV2.keys() & set(PROFILES[profile]):
+            install_members(archive / name, ECSV2[name], overlay)
         return
     for name in tqdm(INSTALLERS, desc="Installers"):
         extract_installer(archive / name, kit / "installers")
