@@ -12,9 +12,15 @@ SoftIEEE remains the default. The option cannot be combined with `FAST_SOFTIEEE=
 
 The image has no `LIBS:softieee.library`, so `680x0.library` does not start the vendor emulator. `C:FastFPU` runs straight after `SetPatch` in `S:Startup-Sequence`.
 
+Storing a floating-point register as an integer drops the fraction, as with SoftIEEE. A real FPU rounds by the FPCR mode, to nearest by default. Add `ROUND_INTEGERS=1` to get that:
+
+```sh
+make install PROFILE=cd32-tf360 FAST_FPU=1 ROUND_INTEGERS=1
+```
+
 To change an existing system:
 
-1. Run `make softieee` and copy `build/softieee/FastFPU` to `C:`.
+1. Run `make softieee` and copy `build/softieee/FastFPU` to `C:`. For rounding, copy `FastFPU-rounding` as `C:FastFPU` instead.
 2. Rename `LIBS:softieee.library`.
 3. Add `C:FastFPU` after `SetPatch` in `S:Startup-Sequence` and reboot.
 
@@ -96,7 +102,6 @@ python -m softieee.trapcost REFERENCE.elf build/softieee/FastFPU.elf
 ## Limits
 
 - It has not been tested on a physical 68LC060.
-- `fmove.l`, `fmove.w` and `fmove.b` to an integer truncate, as with SoftIEEE. A real FPU rounds by the FPCR mode.
 - Instructions are emulated in supervisor mode. Interrupts stay enabled, but tasks are not switched during an instruction. The elementary functions take longest.
 - Supervisor code that uses the FPU in a task without FPU registers shares one set of registers.
 - MuRedox needs `softieee.resource` and does not work with it.

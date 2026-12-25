@@ -163,6 +163,10 @@ def test_fast_fpu_options(tmp_path):
         app.main(["install", "cd32-tf360", "--fast-fpu", *args])
         assert build.call_args.kwargs["options"].fpu == app.FAST_FPU
         assert build.call_args.kwargs["options"].softieee is None
+        app.main(["install", "cd32-tf360", "--fast-fpu", "--round-integers", *args])
+        assert build.call_args.kwargs["options"].fpu == app.ROUNDING_FPU
+        with pytest.raises(SystemExit):
+            app.main(["install", "cd32-tf360", "--round-integers", *args])
         with pytest.raises(SystemExit):
             app.main(["install", "a600-furia", "--fast-fpu", *args])
         with pytest.raises(SystemExit):

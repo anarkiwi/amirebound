@@ -505,23 +505,28 @@ def test_stores_are_correctly_rounded(emulator, kind):
         expect(before, after, memory=memory, fpsr=accrue(NEGATIVE | status), fpiar=CODE)
 
 
+@pytest.mark.parametrize("name", ("FastFPU", "FastFPU-rounding"))
 @pytest.mark.parametrize("kind", "lwb")
-def test_integer_stores(emulator, kind):
-    """Truncate or saturate, for unnormalized operands as well."""
+def test_integer_stores(name, kind):
+    """Truncate or round, and saturate, for unnormalized operands as well."""
+    emulator = Emulator(BUILD / f"{name}.elf")
     limit = 2 ** (8 * SIZES[kind] - 1)
     values = [x for x, _, _ in pairs(kind, 1500)]
     values += [
-        encode(s * limit + Fraction(n, 4)) for n in range(-9, 10) for s in (-1, 0, 1)
+        encode(s * limit + Fraction(n, 4))
+        for n in range(-9, 10)
+        for s in (-2, -1, 0, 1, 2)
     ]
     values += [raw(0x3FFF + 10, n << 52, n & 1) for n in (1, 2, 3, 200, 255)]
     values += [raw(0, 1), raw(0x3FFF, 1, 1)]
-    for x in values:
+    values += [raw(0x3FFF + e, 2**63 | m, 1) for e in (-2, -1, 0, 1, 9) for m in (0, 1)]
+    for x, fpcr in itertools.product(values, (0, 0x10, 0x20, 0x30)):
         exact = decode(x)
-        whole = to_integer(exact, TO_ZERO)
+        whole = to_integer(exact, fpcr if name.endswith("rounding") else TO_ZERO)
         status = 0 if whole == exact else INEX2
         if not -limit <= whole < limit:
             whole, status = (-limit if whole < 0 else limit - 1), 0x2000
-        before = machine(fpsr=NEGATIVE, fp=registers(x))
+        before = machine(fpsr=NEGATIVE, fpcr=fpcr, fp=registers(x))
         before.memory = {BASE - 4: bytes(12)}
         extension = 0x6000 | FORMATS.index(kind) << 10
         after = emulator.run(command(extension, 0x12), before, Frame(BASE))

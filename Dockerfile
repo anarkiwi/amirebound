@@ -16,7 +16,7 @@ RUN /src/build.sh /elf
 FROM runtime AS softieee-build
 COPY softieee/hunk.py .
 COPY --from=m68k /elf /elf
-RUN mkdir /softieee && cp /elf/FastFPU.elf /softieee && for name in softieee:softieee.library driver:driver FastFPU:FastFPU; do python hunk.py /elf/${name%:*}.elf /softieee/${name#*:} || exit; done
+RUN mkdir /softieee && cp /elf/FastFPU*.elf /softieee && for name in softieee:softieee.library driver:driver FastFPU:FastFPU FastFPU-rounding:FastFPU-rounding; do python hunk.py /elf/${name%:*}.elf /softieee/${name#*:} || exit; done
 
 FROM scratch AS softieee
 COPY --from=softieee-build /softieee /
@@ -31,5 +31,5 @@ CMD ["sh", "-ec", "clang-format --dry-run --Werror softieee/*.c && black --check
 
 FROM runtime AS app
 COPY *.py .
-COPY --from=softieee /softieee.library /FastFPU ./
+COPY --from=softieee /softieee.library /FastFPU /FastFPU-rounding ./
 ENTRYPOINT ["python", "amirebound.py"]

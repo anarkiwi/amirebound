@@ -441,7 +441,58 @@ store_extended_at:
 	move.l	%d3,8(%a1)
 	jra	completed
 
-| Truncate a value below 2^(bits-1) and store the low part of d0.
+| Round the normalized value d5, d2, d3 with d4 fraction bits in d2 to the
+| integer d0. The fraction moves to d6, with bit 0 set for any lower bits, and
+| the mode decides what to add to it so that it carries into the integer.
+	.macro	round_integer bits, overflow
+	moveq	#32,%d0
+	move.l	%d2,%d6
+	sub.l	%d4,%d0
+	jble	.Lsmall\@
+	lsr.l	%d4,%d2
+	lsl.l	%d0,%d6
+.Lsticky\@:
+	tst.l	%d3
+	jbeq	.Lmode\@
+	or.b	#1,%d6
+.Lmode\@:
+	moveq	#0x30,%d4
+	and.b	ROUNDING(%a6),%d4
+	jbne	.Ldirected\@
+	moveq	#1,%d0
+	and.l	%d2,%d0
+	add.l	#0x7fffffff,%d0
+	jra	.Lcarry\@
+.Lsmall\@:
+	moveq	#0,%d2
+	tst.l	%d0
+	jbeq	.Lsticky\@
+	moveq	#1,%d6
+	jra	.Lmode\@
+.Ldirected\@:
+	moveq	#0,%d0
+	sub.b	#0x20,%d4
+	jbmi	.Lcarry\@
+	tst.l	%d5
+	smi	%d0
+	extb.l	%d0
+	tst.b	%d4
+	jbeq	.Lcarry\@
+	not.l	%d0
+.Lcarry\@:
+	add.l	%d6,%d0
+	moveq	#0,%d0
+	addx.l	%d0,%d2
+	cmp.l	#1<<(\bits-1),%d2
+	jbeq	\overflow
+	add.l	%d5,%d5
+	subx.l	%d5,%d5
+	eor.l	%d5,%d2
+	sub.l	%d5,%d2
+	move.l	%d2,%d0
+	.endm
+
+| Convert a value below 2^(bits-1) and store the low part of d0.
 	.macro	store_integer size, format, bits
 	load_stored
 	move.l	%d5,%d1
@@ -454,6 +505,9 @@ store_extended_at:
 	moveq	#32-\bits,%d0
 	cmp.l	%d0,%d4
 	jble	3f
+#ifdef ROUND_INTEGERS
+	round_integer \bits, 3f
+#else
 	moveq	#31,%d0
 	move.l	%d2,%d6
 	cmp.l	%d0,%d4
@@ -467,6 +521,7 @@ store_extended_at:
 	eor.l	%d2,%d6
 	sub.l	%d5,%d0
 	or.l	%d3,%d6
+#endif
 5:	move.l	FPSR(%a6),%d7
 	and.l	#CONVERSION_KEPT,%d7
 	tst.l	%d6

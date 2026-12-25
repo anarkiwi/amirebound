@@ -25,6 +25,10 @@ ifneq ($(strip $(FAST_FPU)),)
 FPU_ARG = --fast-fpu
 endif
 
+ifneq ($(strip $(ROUND_INTEGERS)),)
+FPU_ARG += --round-integers
+endif
+
 .PHONY: install image check prepare pack softieee test
 install: image
 	mkdir -p "$(OUTPUT)"

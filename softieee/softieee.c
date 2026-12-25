@@ -923,7 +923,13 @@ ENTRY(ExtCeil) {
 }
 
 // Truncate to a signed integer of the given width, saturating.
-COLD int truncate(base *b, ext *p, u32 width, u32 range) {
+#ifdef ROUND_INTEGERS
+#define INTEGER_MODE (b->fpcr & MODE)
+#else
+#define INTEGER_MODE TO_ZERO
+#endif
+
+COLD int to_integer(base *b, ext *p, u32 width, u32 range) {
   num x;
   u32 bits = 0, limit = SIGN >> (32 - width), value;
   int kind = load(p, &x);
@@ -940,8 +946,9 @@ COLD int truncate(base *b, ext *p, u32 width, u32 range) {
     bits = kind ? OPERR : range;
     value = x.s ? limit : limit - 1;
   } else {
-    value = integer(&x, TO_ZERO, &bits);
-    if (value > limit - !x.s) {
+    u64 whole = integer(&x, INTEGER_MODE, &bits);
+    value = whole;
+    if (whole > limit - !x.s) {
       bits = range;
       value = limit - !x.s;
     }
@@ -953,7 +960,7 @@ COLD int truncate(base *b, ext *p, u32 width, u32 range) {
 ENTRY(ExtToInt) {
   ext x = *a0;
   ExtTst(0, 0, &x, 0, b);
-  return truncate(b, a0, 32, OVFL);
+  return to_integer(b, a0, 32, OVFL);
 }
 
 COLD void from_integer(base *b, ext *r, int value) {
@@ -2247,7 +2254,7 @@ ENTRY(ExtToGeneric) {
   }
   switch (d0 & 7) {
   case 0:
-    value = *(int *)a1 = truncate(b, &x, 32, OPERR);
+    value = *(int *)a1 = to_integer(b, &x, 32, OPERR);
     break;
   case 1:
     value = to_single(b, &x, (u32 *)a1);
@@ -2258,13 +2265,13 @@ ENTRY(ExtToGeneric) {
     exceptions(b, 0);
     break;
   case 4:
-    value = *(short *)a1 = truncate(b, &x, 16, OPERR);
+    value = *(short *)a1 = to_integer(b, &x, 16, OPERR);
     break;
   case 5:
     value = to_double(b, &x, (u32 *)a1);
     break;
   case 6:
-    value = *(signed char *)a1 = truncate(b, &x, 8, OPERR);
+    value = *(signed char *)a1 = to_integer(b, &x, 8, OPERR);
     break;
   default:
     value = to_packed(b, &x, (u32 *)a1, (short)d1);

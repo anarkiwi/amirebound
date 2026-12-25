@@ -69,7 +69,13 @@ extern const char trap_return[], trampoline[], replace_vectors[];
 extern const u16 truth[16];
 int execute(state *, context *);
 
-const char version[] = "$VER: FastFPU 1.0 (25.12.2026) amirebound";
+#ifdef ROUND_INTEGERS
+#define VARIANT ", rounds integers"
+#else
+#define VARIANT ""
+#endif
+
+const char version[] = "$VER: FastFPU 1.0 (25.12.2026) amirebound" VARIANT;
 const char context_name[] = "FPU context";
 u8 *sysbase;
 u32 previous_line_f, previous_unimplemented_ea;
