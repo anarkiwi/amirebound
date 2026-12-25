@@ -4,7 +4,7 @@ profile=${1:?Usage: boot/run.sh PROFILE IMAGE [DURATION]}
 image=${2:?Missing path to raw disk image}
 archive=${ARCHIVE:-/synology/scratch-archive/retro/commodore/amiga}
 case "$profile" in
-    a600-furia | a600-furia-ecsv2) rom=a600/3.2.1 ;;
+    a600-furia | a600-furia-ecsv2) rom=a600/3.2.3 ;;
     cd32-tf360) rom=cd32/3.2 ;;
     *) echo "Unsupported profile: $profile" >&2; exit 2 ;;
 esac

@@ -36,7 +36,7 @@ ECSV2 = {
         "FAT95/L/FAT95": "L/fat95",
     },
 }
-A600_ROM = "roms/a600/3.2.1/ks-321-600-uae.bin"
+A600_ROM = "roms/a600/3.2.3/ks-323-600-uae.bin"
 SLIP = "software/network/slip/tf3xxx_slip.zip"
 KEY = "licenses/ibrowse/IBrowse25Key"
 ROADSHOW = "software/network/roadshow/Roadshow.lha"
