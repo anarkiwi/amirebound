@@ -5,7 +5,7 @@ from itertools import combinations
 
 import pytest
 
-from icons import LETTER, WIDTH, arrange, full_screen
+from icons import DISK, LETTER, SCREEN, WIDTH, arrange, arrange_drawer, full_screen
 
 
 def make(width, height, colour=None):
@@ -51,3 +51,18 @@ def test_not_an_icon(content):
     """Files which are not whole icons stay as they are."""
     assert arrange({"a.info": content}) == {"a.info": content}
     assert full_screen(content) == content
+
+
+def test_folder(tmp_path):
+    """The icons of a folder are arranged, but not the icon of its volume."""
+    volume = bytearray(make(40, 20))
+    volume[48] = DISK
+    for name in ("a", "b", "Disk"):
+        (tmp_path / f"{name}.info").write_bytes(volume)
+    arrange_drawer(tmp_path)
+    first, second, disk = (
+        (tmp_path / f"{name}.info").read_bytes() for name in ("a", "b", "Disk")
+    )
+    assert first[58:66] < second[58:66]
+    assert disk[:78] == volume[:78]
+    assert struct.unpack_from(">4h", disk, 78) == SCREEN

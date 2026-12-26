@@ -5,6 +5,8 @@ from shutil import copyfile, copytree, ignore_patterns
 
 from tqdm import tqdm
 
+from icons import SCRIPT_ICON, arrange_drawer, full_screen
+
 ASSIGNS = b"""
 Assign AmiSSL: SYS:AmiSSL
 Assign LIBS: AmiSSL:Libs ADD
@@ -15,6 +17,23 @@ Assign LOCALE: MUI:Locale ADD
 Assign HELP: LOCALE:Help MUI:Docs
 Run <>NIL: MUI:PatchASL
 """
+
+
+# The ROM modules are loaded, with a reset, only if the ROM has older ones.
+MODULE_CHECK = b"Version exec.library version 48 >NIL:"
+CURRENT_MODULES = b"Version ram-handler version 47 revision 57 >NIL:"
+NETWORK_START = b"  Execute S:Network-Startup"
+WIFI = """; Open the settings console of the serial WiFi bridge.
+SYS:DCTelnet/DCTelnet 192.168.240.1 7777
+"""
+
+
+def edit_script(script, old, new):
+    """Replace the only occurrence of some text."""
+    content = script.read_bytes()
+    if content.count(old) != 1:
+        raise ValueError(f"expected {old!r} once in {script}")
+    script.write_bytes(content.replace(old, new))
 
 
 def _roadshow(installers, system):
@@ -86,15 +105,43 @@ def _ibrowse(installers, system):
     )
 
 
+def _telnet(installers, system):
+    source = installers / "DCTelnet"
+    target = system / "DCTelnet"
+    target.mkdir()
+    for name in ("DCTelnet", "DCTelnet.info"):
+        copyfile(source / name, target / name)
+    for name in ("SCIcons", "WBIcons"):
+        copytree(source / name, target / name)
+    copytree(source / "Docs", target, dirs_exist_ok=True)
+    for name in ("Devs", "Fonts", "Libs"):
+        copytree(source / name, system / name, dirs_exist_ok=True)
+    copyfile(
+        installers / "ReqToolsLib/reqtools.library", system / "Libs/reqtools.library"
+    )
+    icon = full_screen((installers / "DCTelnet.info").read_bytes())
+    (system / "DCTelnet.info").write_bytes(icon)
+    (target / "Configure WiFi").write_text(WIFI, encoding="ascii")
+    copyfile(system / SCRIPT_ICON, target / "Configure WiFi.info")
+    arrange_drawer(target)
+
+
 def install_extras(kit: Path, system: Path) -> None:
     """Add the CD32 applications before packing with the device/CPU overlay."""
     installers = kit / "installers"
     for install in tqdm(
-        (_roadshow, _mui, _amissl, _ibrowse), desc="CD32 applications", unit="package"
+        (_roadshow, _mui, _amissl, _ibrowse, _telnet),
+        desc="CD32 applications",
+        unit="package",
     ):
         install(installers, system)
-    with (system / "S/User-Startup").open("ab") as startup:
+    user_startup = system / "S/User-Startup"
+    with user_startup.open("ab") as startup:
         startup.write(ASSIGNS)
         startup.write(
             (installers / "Roadshow-1.15/Workbench/S/User-Startup").read_bytes()
         )
+    edit_script(
+        user_startup, NETWORK_START, NETWORK_START.replace(b"Exec", b"Run <>NIL: Exec")
+    )
+    edit_script(system / "S/Startup-Sequence", MODULE_CHECK, CURRENT_MODULES)

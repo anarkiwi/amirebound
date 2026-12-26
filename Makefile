@@ -38,13 +38,17 @@ KICKSTART_MOUNT = --mount "type=bind,src=$(KICKSTARTS),dst=/kickstarts,readonly"
 KICKSTART_ARG = --kickstarts /kickstarts
 endif
 
-.PHONY: install image check prepare pack test collection selection
+.PHONY: rom install image check prepare pack test collection selection
 install: image
 	mkdir -p "$(OUTPUT)"
 	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(DATA_MOUNT) $(WHD_MOUNT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) $(WHD_ARG) $(DIAG_ARG) $(CPU_ARG) $(FPU_ARG)
 
 image:
 	docker build -t $(IMAGE) .
+
+rom: image
+	mkdir -p "$(OUTPUT)"
+	$(RUN) --tmpfs /tmp:mode=1777 --entrypoint python $(INPUT) $(OUT) $(IMAGE) rom.py $(firstword $(subst -, ,$(PROFILE))) /out/rom
 
 check: image
 	$(RUN) $(INPUT) $(IMAGE) check $(PROFILE)

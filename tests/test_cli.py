@@ -30,7 +30,7 @@ def test_kit(tmp_path, profile):
     with patch("amirebound.prepare_media") as stage, patch(
         "amirebound.lhafile.Lhafile"
     ) as lha:
-        lha.return_value.namelist.side_effect = [[f"{n}/Install"] for n in range(4)]
+        lha.return_value.namelist.side_effect = [[f"{n}/Install"] for n in range(6)]
         lha.return_value.read.side_effect = lambda name: name.encode()
         app.main(args)
         assert stage.call_args.args[2] == profile.split("-")[0]
@@ -55,7 +55,7 @@ def test_kit(tmp_path, profile):
             ).read_bytes() == b"MMULib/Libs/softieee.library"
             assert (kit / "overlay/SoftIEEE").read_bytes() == b"SoftIEEE/SoftIEEE"
             lha.return_value.read.assert_any_call("Roadshow-1.15.lha")
-            assert len(list((kit / "installers").glob("*/Install"))) == 4
+            assert len(list((kit / "installers").glob("*/Install"))) == 6
         with pytest.raises(FileExistsError):
             app.main(args)
     (archive / app.BASE[0]).unlink()

@@ -1,6 +1,7 @@
 amitools==0.10.2
 lhafile==0.4.1
+ncompress==1.0.2
+numpy==2.5.5
 pycdlib==1.23.0
 tqdm==4.70.2
-ncompress==1.0.2
 zstandard==0.25.0

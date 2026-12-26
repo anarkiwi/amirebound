@@ -14,8 +14,9 @@ from tqdm import tqdm
 
 from diagnostics import PACKAGES, install_diagnostics
 from disk import create_disk
+from icons import arrange_drawer
 from install import install_os, verify_system
-from extras import install_extras
+from extras import edit_script, install_extras
 from media import prepare_media
 
 BASE = ("os/3.2/AmigaOS-3.2-full.lha", "os/3.2/AmigaOS-3.2.3.lha", *PACKAGES)
@@ -35,6 +36,8 @@ SOFTIEEE = "software/system/softieee/SoftIEEE.lha"
 INSTALLERS = (
     "software/libraries/mui/MUI-5.0-20210831-os3.lha",
     ROADSHOW,
+    "software/network/telnet/DCTelnet_16.lha",
+    "software/libraries/reqtools/ReqToolsLib-39.3.lha",
     "software/libraries/amissl/AmiSSL-6.2-OS3.lha",
     "software/applications/ibrowse/IBrowse3.1-OS3.lha",
 )
@@ -65,7 +68,8 @@ NETWORK = {
 }
 
 
-def verify(archive, profile):
+def verify_files(archive, names, label="Inputs"):
+    """Compare private inputs with the digests in the archive manifest."""
     manifest = archive / "manifests/inputs.sha256"
     hashes = {
         name: digest
@@ -74,7 +78,7 @@ def verify(archive, profile):
         )
     }
     errors = []
-    for name in tqdm(PROFILES[profile], desc=profile, unit="file"):
+    for name in tqdm(names, desc=label, unit="file"):
         path = archive / name
         if not path.is_file():
             errors.append(f"missing: {name}")
@@ -86,6 +90,10 @@ def verify(archive, profile):
                     errors.append(f"checksum mismatch: {name}")
     if errors:
         raise ValueError("\n".join(errors))
+
+
+def verify(archive, profile):
+    verify_files(archive, PROFILES[profile], profile)
 
 
 def write(root, name, content):
@@ -186,10 +194,7 @@ def replace_emulator(program, overlay):
 
 def start_emulator(startup):
     """Run the emulator as soon as SetPatch has set up the CPU."""
-    script = startup.read_bytes()
-    if script.count(SETPATCH) != 1:
-        raise ValueError(f"expected one SetPatch command in {startup}")
-    startup.write_bytes(script.replace(SETPATCH, SETPATCH + b"C:FastFPU\n"))
+    edit_script(startup, SETPATCH, SETPATCH + b"C:FastFPU\n")
 
 
 def install_whdload(source, overlay):
@@ -228,6 +233,7 @@ def build_image(archive, profile, output, size_mib, *, options=Options()):
             install_extras(kit, system)
         if options.diagnostics:
             install_diagnostics(archive, system, machine)
+        arrange_drawer(system)
         if options.fpu is not None:
             start_emulator(system / "S/Startup-Sequence")
         create_disk(system, output, size_mib, kit / "overlay", options.data)

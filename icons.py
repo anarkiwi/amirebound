@@ -10,15 +10,15 @@ SIZE, POSITION, WINDOW = (
     struct.Struct(">4h"),
 )
 SIZE_AT, TYPE_AT, POSITION_AT, WINDOW_AT = 12, 48, 58, 78
-DRAWER = 2
-# Workbench finds a free place for an icon at this position.
-NO_POSITION = (-(2**31), -(2**31))
-# A drawer fills a PAL high resolution screen below its title bar.
+DISK, DRAWER = 1, 2
+# A window fills a PAL high resolution screen below its title bar.
 SCREEN = (0, 11, 640, 245)
 WIDTH = 600
 LETTER = 8
 GAP = 12
 LABEL = 20
+# The system icon for a script run by IconX.
+SCRIPT_ICON = "System/Help.info"
 
 
 def is_icon(data):
@@ -73,9 +73,20 @@ def arrange(icons):
 
 
 def full_screen(icon):
-    """Open the window of a drawer over the whole screen."""
+    """Open the window of a drawer or disk over the whole screen."""
     result = bytearray(icon)
     whole = is_icon(icon) and len(icon) >= WINDOW_AT + WINDOW.size
-    if whole and icon[TYPE_AT] == DRAWER:
+    if whole and icon[TYPE_AT] in (DISK, DRAWER):
         WINDOW.pack_into(result, WINDOW_AT, *SCREEN)
     return bytes(result)
+
+
+def arrange_drawer(folder):
+    """Arrange the icon files of a folder. Disk.info is the icon of its volume."""
+    icons = {path.name: path.read_bytes() for path in folder.glob("*.info")}
+    volume = icons.pop("Disk.info", None)
+    placed = arrange(icons)
+    if volume:
+        placed["Disk.info"] = full_screen(volume)
+    for name, content in placed.items():
+        (folder / name).write_bytes(content)
