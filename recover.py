@@ -64,7 +64,7 @@ def slave_header(data):
     return result
 
 
-def _entries(directory, parent=Path()):
+def walk(directory, parent=Path()):
     for node in directory.get_entries_sorted_by_name():
         name = node.name.get_unicode_name()
         if name in ("", ".", "..") or "/" in name or name.lower().endswith(".uaem"):
@@ -72,7 +72,7 @@ def _entries(directory, parent=Path()):
         path = parent / name
         yield node, path
         if node.is_dir():
-            yield from _entries(node, path)
+            yield from walk(node, path)
         node.flush()
     directory.check_entries()
 
@@ -80,7 +80,7 @@ def _entries(directory, parent=Path()):
 def _extract(volume, root, index):
     metadata = MetaInfoFSUAE()
     for node, path in tqdm(
-        _entries(volume.get_root_dir()), desc="Recovering", unit="entry"
+        walk(volume.get_root_dir()), desc="Recovering", unit="entry"
     ):
         target = root / path
         if node.is_dir():

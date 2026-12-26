@@ -1,5 +1,7 @@
 """Build a sparse Amiga RDB image from a prepared system directory."""
 
+import gzip
+import hashlib
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -13,14 +15,21 @@ from amitools.fs.block.rdb.PartitionBlock import PartitionBlock
 from amitools.fs.rdb.RDisk import RDisk
 from tqdm import tqdm
 
-from icons import arrange, full_screen
+from icons import POSITION_AT, WINDOW_AT, arrange, full_screen, is_icon
 
 SYSTEM_MIB = 256
 STATE_MIB = 256
 SPARE_MIB = 16
 BLOCK = 4096
 MAX_TRANSFER = 0x1FE00
+CONTENTS = "Contents.gz"
 DRAWER_ICON = FSString("Prefs/Env-Archive/Sys/def_drawer.info")
+
+
+def create_volume(device, name, dos_type):
+    volume = ADFSVolume(device)
+    volume.create(FSString(name), dos_type=dos_type)
+    return volume
 
 
 def _format(disk, name, cylinders, *, boot=False, buffers=128):
@@ -35,9 +44,7 @@ def _format(disk, name, cylinders, *, boot=False, buffers=128):
     )
     device = partition.create_blkdev()
     device.open()
-    volume = ADFSVolume(device)
-    volume.create(FSString(name), dos_type=dos_type)
-    return volume
+    return create_volume(device, name, dos_type)
 
 
 def _apply_overlay(volume, overlay):
@@ -125,12 +132,43 @@ def _title_icons(data, drawer):
     return result
 
 
-def _pack_titles(volume, data, output, drawer):
+def digest(name, content):
+    """Hash a file. Where an icon and its window are does not count."""
+    if name.lower().endswith(".info") and is_icon(content):
+        content = b"".join(
+            (
+                content[:POSITION_AT],
+                content[POSITION_AT + 8 : WINDOW_AT],
+                content[WINDOW_AT + 8 :],
+            )
+        )
+    return hashlib.blake2b(content, digest_size=8).hexdigest()
+
+
+def expected(data, drawer):
+    """Map each file which pack_titles places to its digest."""
+    files = {
+        path.relative_to(data).as_posix(): path
+        for path in data.rglob("*")
+        if path.is_file() and path.suffix != ".uaem"
+    }
+    icons = _title_icons(data, drawer)
+    return {
+        name: digest(name, icons[name] if name in icons else files[name].read_bytes())
+        for name in tqdm(sorted(files.keys() | icons), desc="Collection", unit="file")
+    }
+
+
+def pack_titles(volume, data, output, drawer):
+    """Fill a volume with titles, and record what was placed there."""
     icons = _title_icons(data, drawer)
     _pack(volume, data, output, icons)
     for name, icon in icons.items():
         if not (data / name).exists():
             volume.write_file(icon, FSString(name))
+    lines = (f"{value}  {name}\n" for name, value in expected(data, drawer).items())
+    record = gzip.compress("".join(lines).encode("utf-8"), mtime=0)
+    volume.write_file(record, FSString(CONTENTS))
 
 
 def fitted_mib(data):
@@ -185,7 +223,7 @@ def create_disk(
         state.close()
         user = _format(disk, "user", (last + 1, size_mib - 1))
         if data is not None:
-            _pack_titles(user, data, output, icon)
+            pack_titles(user, data, output, icon)
         user.close()
         raw.flush()
         output.hardlink_to(image.name)

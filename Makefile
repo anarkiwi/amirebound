@@ -48,7 +48,9 @@ ROM_MOUNT = --mount "type=bind,src=$(ROM),dst=/rom,readonly"
 ROM_ARG = --rom /rom
 endif
 
-.PHONY: release rom install image check prepare pack test collection selection
+COMMA := ,
+
+.PHONY: release rom install image check prepare pack test collection selection sync
 install: image
 	mkdir -p "$(OUTPUT)"
 	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(DATA_MOUNT) $(WHD_MOUNT) $(NEW_MOUNT) $(ROM_MOUNT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) $(WHD_ARG) $(DIAG_ARG) $(CPU_ARG) $(FPU_ARG) $(NEW_ARG) $(ROM_ARG)
@@ -87,6 +89,13 @@ selection: image
 		$(KICKSTART_MOUNT) \
 		$(IMAGE) library.py select /collection $(PROFILE) /out/$(PROFILE)-data \
 		$(KICKSTART_ARG) $(if $(PREFER),--prefer "$(PREFER)")
+
+sync: image
+	mkdir -p "$(OUTPUT)"
+	$(RUN) --tmpfs /tmp:mode=1777 --entrypoint python $(OUT) $(DATA_MOUNT) --group-add "$$(stat -c %g "$(CARD)")" \
+		$(if $(filter /dev/%,$(CARD)),--device "$(CARD):/card:$(if $(strip $(WRITE)),rw,r)",--mount "type=bind,src=$(CARD),dst=/card$(if $(strip $(WRITE)),,$(COMMA)readonly)") \
+		$(IMAGE) sync.py /card /data "/out/backup-$$(date +%Y%m%d-%H%M%S)" \
+		$(if $(strip $(WRITE)),--write) $(if $(strip $(DISCARD)),--discard)
 
 test:
 	docker build --target test -t amirebound:test .
