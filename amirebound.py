@@ -1,9 +1,7 @@
 """Prepare private Amiga installation kits and pack installed systems."""
 
 import argparse
-import hashlib
 import io
-import shutil
 import tempfile
 import zipfile
 from pathlib import Path
@@ -15,11 +13,12 @@ from tqdm import tqdm
 from diagnostics import PACKAGES, install_diagnostics
 from disk import create_disk
 from icons import arrange_drawer
-from install import install_os, verify_system
-from extras import edit_script, install_extras
-from media import prepare_media
+from install import check_modules, edit_script, install_os, verify_system
+from extras import install_extras
+from media import UPDATE, Update, prepare_media, verify_files
+from rom import CD32_BANKS, main_rom
 
-BASE = ("os/3.2/AmigaOS-3.2-full.lha", "os/3.2/AmigaOS-3.2.3.lha", *PACKAGES)
+BASE = ("os/3.2/AmigaOS-3.2-full.lha", *PACKAGES)
 FURIA = "hardware/furia/ft_140304.lha"
 INDIVISION = "hardware/indivision-ecsv2/IndivisionECSv2-1.9.zip"
 INDIVISION_FILES = {
@@ -27,7 +26,6 @@ INDIVISION_FILES = {
     "IndiVision.info": "System/IndiVision.info",
     "IndiVision/default.conf": "Prefs/Env-Archive/IndivisionECSv2.conf",
 }
-A600_ROM = "roms/a600/3.2.3/ks-323-600-uae.bin"
 SLIP = "software/network/slip/tf3xxx_slip.zip"
 KEY = "licenses/ibrowse/IBrowse25Key"
 ROADSHOW = "software/network/roadshow/Roadshow.lha"
@@ -47,8 +45,8 @@ ROUNDING_FPU = Path(__file__).with_name("FastFPU-rounding")
 SETPATCH = b"\nSetPatch >NIL:\n"
 CPU = ("68060.library", "680x0.library", "mmu.library", "softieee.library")
 PROFILES = {
-    "a600-furia": (*BASE, FURIA, A600_ROM),
-    "a600-furia-ecsv2": (*BASE, FURIA, INDIVISION, A600_ROM),
+    "a600-furia": (*BASE, FURIA),
+    "a600-furia-ecsv2": (*BASE, FURIA, INDIVISION),
     "cd32-tf360": (
         *BASE,
         SLIP,
@@ -56,7 +54,7 @@ PROFILES = {
         *INSTALLERS,
         MMULIB,
         SOFTIEEE,
-        "roms/cd32/3.2/ks-32-cd32-uae.bin",
+        *CD32_BANKS,
     ),
 }
 NETWORK = {
@@ -68,32 +66,10 @@ NETWORK = {
 }
 
 
-def verify_files(archive, names, label="Inputs"):
-    """Compare private inputs with the digests in the archive manifest."""
-    manifest = archive / "manifests/inputs.sha256"
-    hashes = {
-        name: digest
-        for digest, name in (
-            line.split("  ", 1) for line in manifest.read_text().splitlines()
-        )
-    }
-    errors = []
-    for name in tqdm(names, desc=label, unit="file"):
-        path = archive / name
-        if not path.is_file():
-            errors.append(f"missing: {name}")
-        elif name not in hashes:
-            errors.append(f"untracked: {name}")
-        else:
-            with path.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != hashes[name]:
-                    errors.append(f"checksum mismatch: {name}")
-    if errors:
-        raise ValueError("\n".join(errors))
-
-
-def verify(archive, profile):
-    verify_files(archive, PROFILES[profile], profile)
+def verify(archive, profile, supplied=None):
+    """Check the inputs from the archive. A supplied update is not one of them."""
+    update = () if supplied else (UPDATE,)
+    verify_files(archive, (*PROFILES[profile], *update), profile)
 
 
 def write(root, name, content):
@@ -163,6 +139,8 @@ class Options(NamedTuple):
     softieee: Path | None = None
     fpu: Path | None = None
     diagnostics: bool = True
+    update: Path | None = None
+    rom: Path | None = None
 
 
 def prepare(archive, profile, destination, options=Options()):
@@ -172,7 +150,8 @@ def prepare(archive, profile, destination, options=Options()):
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         kit = Path(tmp) / "kit"
         kit.mkdir(mode=0o700)
-        prepare_media(archive, kit, machine)
+        update = Update(options.update or archive / UPDATE)
+        prepare_media(archive, kit, machine, update)
         accessories(archive, kit, profile)
         if options.whdload is not None:
             install_whdload(options.whdload, kit / "overlay")
@@ -181,8 +160,10 @@ def prepare(archive, profile, destination, options=Options()):
             vendor.write_bytes(options.softieee.read_bytes())
         if options.fpu is not None:
             replace_emulator(options.fpu, kit / "overlay")
-        shutil.copyfile(archive / PROFILES[profile][-1], kit / "kickstart.rom")
+        rom = main_rom(archive, machine, update, options.rom)
+        (kit / "kickstart.rom").write_bytes(rom)
         kit.rename(destination)
+    return update
 
 
 def replace_emulator(program, overlay):
@@ -224,13 +205,14 @@ def build_image(archive, profile, output, size_mib, *, options=Options()):
         raise FileExistsError(output)
     with tempfile.TemporaryDirectory() as tmp:
         kit = Path(tmp) / "kit"
-        prepare(archive, profile, kit, options)
+        update = prepare(archive, profile, kit, options)
         system = kit / "system"
         machine = profile.split("-")[0]
-        install_os(kit, system, machine)
-        verify_system(archive / BASE[1], system, machine)
+        install_os(kit, system, machine, update.version)
+        verify_system(update, system, machine)
         if machine == "cd32":
             install_extras(kit, system)
+            check_modules(system)
         if options.diagnostics:
             install_diagnostics(archive, system, machine)
         arrange_drawer(system)
@@ -266,7 +248,9 @@ def main(args=None):
                 "--no-diagnostics", dest="diagnostics", action="store_false"
             )
             command.add_argument("--size-mib", type=int, default=0)
+        command.add_argument("--update", type=Path, help="another AmigaOS update")
         if action != "check":
+            command.add_argument("--rom", type=Path, help="another ROM")
             command.add_argument("destination", type=Path)
             emulators = command.add_mutually_exclusive_group()
             emulators.add_argument(
@@ -300,7 +284,7 @@ def main(args=None):
         create_disk(opts.source, opts.output, opts.size_mib, opts.overlay, opts.data)
     else:
         fpu = select_fpu(parser, opts)
-        verify(opts.archive, opts.profile)
+        verify(opts.archive, opts.profile, opts.update)
         if opts.action == "install":
             build_image(
                 opts.archive,
@@ -308,7 +292,13 @@ def main(args=None):
                 opts.destination,
                 opts.size_mib,
                 options=Options(
-                    opts.data, opts.whdload, opts.fast_softieee, fpu, opts.diagnostics
+                    opts.data,
+                    opts.whdload,
+                    opts.fast_softieee,
+                    fpu,
+                    opts.diagnostics,
+                    opts.update,
+                    opts.rom,
                 ),
             )
         elif opts.action == "prepare":
@@ -316,7 +306,7 @@ def main(args=None):
                 opts.archive,
                 opts.profile,
                 opts.destination,
-                Options(softieee=opts.fast_softieee),
+                Options(softieee=opts.fast_softieee, update=opts.update, rom=opts.rom),
             )
 
 

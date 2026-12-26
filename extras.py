@@ -6,6 +6,7 @@ from shutil import copyfile, copytree, ignore_patterns
 from tqdm import tqdm
 
 from icons import SCRIPT_ICON, arrange_drawer, full_screen
+from install import edit_script
 
 ASSIGNS = b"""
 Assign AmiSSL: SYS:AmiSSL
@@ -19,21 +20,10 @@ Run <>NIL: MUI:PatchASL
 """
 
 
-# The ROM modules are loaded, with a reset, only if the ROM has older ones.
-MODULE_CHECK = b"Version exec.library version 48 >NIL:"
-CURRENT_MODULES = b"Version ram-handler version 47 revision 57 >NIL:"
 NETWORK_START = b"  Execute S:Network-Startup"
 WIFI = """; Open the settings console of the serial WiFi bridge.
 SYS:DCTelnet/DCTelnet 192.168.240.1 7777
 """
-
-
-def edit_script(script, old, new):
-    """Replace the only occurrence of some text."""
-    content = script.read_bytes()
-    if content.count(old) != 1:
-        raise ValueError(f"expected {old!r} once in {script}")
-    script.write_bytes(content.replace(old, new))
 
 
 def _roadshow(installers, system):
@@ -144,4 +134,3 @@ def install_extras(kit: Path, system: Path) -> None:
     edit_script(
         user_startup, NETWORK_START, NETWORK_START.replace(b"Exec", b"Run <>NIL: Exec")
     )
-    edit_script(system / "S/Startup-Sequence", MODULE_CHECK, CURRENT_MODULES)

@@ -13,9 +13,8 @@ import numpy as np
 from amitools.binfmt.BinFmt import BinFmt
 from amitools.binfmt.Relocate import Relocate
 
-from amirebound import verify_files
-from install import read_disk
-from media import prepare_media
+from install import MODULES, read_disk
+from media import UPDATE, Update, prepare_media, verify_files
 
 BASE = 0xF80000
 SIZE = 0x80000
@@ -24,13 +23,17 @@ TAG = re.compile(rb"\x4a\xfc")
 FREE = 0xFF
 
 
-class Recipe(NamedTuple):
-    """How to change a ROM, and how its chip holds it."""
+CD32_BANKS = tuple(
+    f"roms/cd32/3.2/ks_cd32_from_amigashop/CD 3.2 Bank {bank}.BIN" for bank in range(2)
+)
 
-    sources: tuple[str, ...]
-    release: str
+
+class Recipe(NamedTuple):
+    """How to change a ROM, and how many banks its chip has."""
+
+    banks: int
     replace: tuple[str, ...] = ()
-    shift: tuple[tuple[str, int], ...] = ()
+    align: tuple[tuple[str, bytes], ...] = ()
 
 
 # The A600 driver reads a drive in a loop which hangs on a Furia EC020 unless it
@@ -38,27 +41,15 @@ class Recipe(NamedTuple):
 # The CD32 modules are those which its startup script would load before a reset.
 RECIPES = {
     "a600": Recipe(
-        ("roms/a600/3.2.3/ks-323-600-real.bin",),
-        "3.2.3",
-        shift=(("devs/a600/scsi.device", 2),),
-    ),
-    "cd32": Recipe(
-        tuple(
-            f"roms/cd32/3.2/ks_cd32_from_amigashop/CD 3.2 Bank {bank}.BIN"
-            for bank in range(2)
-        ),
-        "3.2",
-        replace=(
-            "l/ram-handler",
-            "l/shell-seg",
-            "l/system-startup",
-            "libs/dos.library",
-            "libs/gadtools.library",
-            "libs/graphics.library",
-            "libs/intuition.library",
-            "libs/modules/bootmenu",
+        1,
+        align=(
+            (
+                "devs/a600/scsi.device",
+                bytes.fromhex("32104841321022c1") * 4 + bytes.fromhex("51c8ffde"),
+            ),
         ),
     ),
+    "cd32": Recipe(2, replace=MODULES),
 }
 
 
@@ -171,21 +162,52 @@ def _write(rom, free, modules):
     return with_checksum(result.tobytes())
 
 
-def rebuild(rom, current, new, shift):
-    """Replace modules, or shift them in place.
+def alignment(place, data, loop):
+    """Return how far to move a module so that a loop in it starts on a longword."""
+    code = link(data, place.start)
+    if code.count(loop) != 1:
+        raise ValueError("the driver has another read loop")
+    return -(place.start + code.index(loop)) % 4
 
-    Other modules from the disk move only if they must, starting with the smallest.
-    """
-    places = locate(rom, current)
-    missing = (new.keys() | shift.keys()) - places.keys()
-    if missing:
-        raise ValueError(f"not in this ROM: {sorted(missing)}")
-    modules = current | new
-    fixed = {name: places[name].start + by for name, by in shift.items()}
-    moving = {*new, *shift}
+
+def identify(rom, releases):
+    """Find the modules of a ROM, and their places, on the disks of releases."""
+    places, modules = {}, {}
+    for disk in releases:
+        found = locate(rom, disk)
+        places |= found
+        modules |= {name: disk[name] for name in found}
+    return places, modules
+
+
+def _moves(places, modules, align):
+    """Return the new places of badly aligned modules, and what they cover."""
+    fixed = {}
+    for name, loop in align:
+        by = alignment(places[name], modules[name], loop)
+        if by:
+            fixed[name] = places[name].start + by
+    covered = set(fixed)
     for name, at in fixed.items():
         end = at + len(link(modules[name], at))
-        moving |= {n for n, p in places.items() if p.start < end and at < p.stop}
+        covered |= {n for n, p in places.items() if p.start < end and at < p.stop}
+    return fixed, covered
+
+
+def rebuild(rom, releases, new, align=()):
+    """Replace modules, and align loops in others by moving them.
+
+    The releases are the module disks which the ROM may come from. Other modules
+    move only if they must, starting with the smallest.
+    """
+    places, modules = identify(rom, releases)
+    missing = (new.keys() | {name for name, _ in align}) - places.keys()
+    if missing:
+        raise ValueError(f"not in this ROM: {sorted(missing)}")
+    new = {name: data for name, data in new.items() if data != modules[name]}
+    modules |= new
+    fixed, covered = _moves(places, modules, align)
+    moving = {*new, *covered}
     spare = sorted(places.keys() - moving, key=lambda name: -len(places[name]))
     while True:
         free = _free(rom, places, moving)
@@ -198,30 +220,74 @@ def rebuild(rom, current, new, shift):
     return _write(rom, free, {at: modules[name] for name, at in placed.items()}), placed
 
 
-def build(archive, machine):
+def _valid(image):
+    kernel = image[-SIZE:]
+    return kernel[:2] == b"\x11\x14" and with_checksum(kernel) == kernel
+
+
+def parse(files, banks):
+    """Return the extended and main ROM from chip or emulator images.
+
+    The files hold the whole ROM or its banks, in either byte order. The checksum
+    tells which. The extended ROM is empty if the files have only the main one.
+    """
+    data = b"".join(files)
+    swapped = join([data])
+    images = [data, swapped]
+    if banks > 1 and len(data) == banks * SIZE:
+        images += [
+            join([d[i : i + SIZE] for i in range(0, len(d), SIZE)])
+            for d in (data, swapped)
+        ]
+    image = next((i for i in images if len(i) % SIZE == 0 and _valid(i)), None)
+    if image is None or len(image) > banks * SIZE:
+        raise ValueError("not a ROM of this machine, or damaged")
+    return image[:-SIZE], image[-SIZE:]
+
+
+def read_rom(archive, machine, update, source=None):
+    """Read a supplied ROM, that of the update, or the one in the archive."""
+    banks = RECIPES[machine].banks
+    default = update.rom(machine.upper())
+    if source is not None:
+        paths = sorted(source.iterdir()) if source.is_dir() else [source]
+        extended, kernel = parse([path.read_bytes() for path in paths], banks)
+    elif default is not None:
+        extended, kernel = parse([default], banks)
+    else:
+        extended, kernel = b"", None
+    if len(extended) < (banks - 1) * SIZE:
+        verify_files(archive, CD32_BANKS)
+        stock = parse([(archive / name).read_bytes() for name in CD32_BANKS], banks)
+        extended, kernel = stock[0], kernel or stock[1]
+    return extended, kernel
+
+
+def main_rom(archive, machine, update, source=None):
+    """Return the main ROM in emulator byte order."""
+    return read_rom(archive, machine, update, source)[1]
+
+
+def build(archive, machine, update, source=None):
     """Return the banks of the chip, and the main ROM in emulator byte order."""
     recipe = RECIPES[machine]
-    verify_files(archive, recipe.sources)
-    image = join([(archive / name).read_bytes() for name in recipe.sources])
-    extended, rom = image[:-SIZE], image[-SIZE:]
-    if with_checksum(rom) != rom:
-        raise ValueError("the ROM has a bad checksum")
+    extended, rom = read_rom(archive, machine, update, source)
     with tempfile.TemporaryDirectory() as tmp:
-        prepare_media(archive, Path(tmp), machine)
-        disks = {
-            version: read_disk(
-                Path(tmp) / version / f"Modules{machine.upper()}_{version}.adf"
-            )
-            for version in ("3.2", "3.2.3")
-        }
-    current = {
-        name: data
-        for name, data in disks[recipe.release].items()
-        if name.startswith(("devs/", "l/", "libs/")) and data[:4] == b"\0\0\3\xf3"
-    }
-    new = {name: disks["3.2.3"][name] for name in recipe.replace}
-    rom, places = rebuild(rom, current, new, dict(recipe.shift))
-    return split(extended + rom, len(recipe.sources)), rom, places
+        prepare_media(archive, Path(tmp), machine, update)
+        releases = [
+            {
+                name: data
+                for name, data in read_disk(
+                    Path(tmp) / version / f"Modules{machine.upper()}_{version}.adf"
+                ).items()
+                if name.startswith(("devs/", "l/", "libs/"))
+                and data[:4] == b"\0\0\3\xf3"
+            }
+            for version in ("3.2", update.version)
+        ]
+    new = {name: releases[-1][name] for name in recipe.replace}
+    rom, places = rebuild(rom, releases, new, recipe.align)
+    return split(extended + rom, recipe.banks), rom, places
 
 
 def main(args=None):
@@ -229,8 +295,14 @@ def main(args=None):
     parser.add_argument("machine", choices=RECIPES)
     parser.add_argument("output", type=Path)
     parser.add_argument("--archive", type=Path, default=Path("/archive"))
+    parser.add_argument("--update", type=Path, help="another AmigaOS update")
+    parser.add_argument("--rom", type=Path, help="ROM file, or folder of its banks")
     opts = parser.parse_args(args)
-    banks, rom, places = build(opts.archive, opts.machine)
+    if opts.update is None:
+        verify_files(opts.archive, (UPDATE,))
+    update = Update(opts.update or opts.archive / UPDATE)
+    print("AmigaOS", update.version)
+    banks, rom, places = build(opts.archive, opts.machine, update, opts.rom)
     files = {
         f"{opts.machine}-emulator.bin": rom,
         f"{opts.machine}-burn.bin": b"".join(banks),

@@ -1,9 +1,6 @@
 """Exercise CD32 package selection with synthetic installer directories."""
 
-import pytest
-
-import extras
-from extras import CURRENT_MODULES, MODULE_CHECK, install_extras
+from extras import install_extras
 
 
 def _populate(folder, files):
@@ -18,7 +15,6 @@ def test_cd32_install(tmp_path):
     _populate(system, "Libs/version.library C/SetPatch System/Help.info")
     (system / "S").mkdir()
     (system / "S/User-Startup").write_bytes(b"S/User-Startup\n")
-    (system / "S/Startup-Sequence").write_bytes(b"1\n" + MODULE_CHECK + b"\n2\n")
     installers = tmp_path / "installers"
     _populate(
         installers / "Roadshow-1.15/Workbench",
@@ -61,8 +57,6 @@ def test_cd32_install(tmp_path):
     install_extras(tmp_path, system)
     startup = (system / "S/User-Startup").read_bytes()
     assert startup.endswith(b"If\n  Run <>NIL: Execute S:Network-Startup\nEndIf\n")
-    startup = (system / "S/Startup-Sequence").read_bytes()
-    assert startup == b"1\n" + CURRENT_MODULES + b"\n2\n"
     for name in ("Devs/ibmcon.device", "Fonts/HyperANSI/8", "Libs/reqtools.library"):
         assert (system / name).is_file()
     assert "192.168.240.1 7777" in (system / "DCTelnet/Configure WiFi").read_text()
@@ -94,11 +88,3 @@ def test_cd32_install(tmp_path):
     assert startup.index(b"Assign MUI: SYS:MUI") < startup.index(b"MUI:PatchASL")
     assert b"Assign LIBS: AmiSSL:Libs ADD" in startup
     assert b"Assign HELP: LOCALE:Help MUI:Docs\n" in startup
-
-
-def test_unknown_script(tmp_path):
-    """A startup script from another release must not pass unchanged."""
-    script = tmp_path / "Startup-Sequence"
-    script.write_bytes(b"LoadWB\n")
-    with pytest.raises(ValueError, match="expected"):
-        extras.edit_script(script, MODULE_CHECK, CURRENT_MODULES)
