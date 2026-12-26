@@ -21,6 +21,19 @@ The first MiB contains the RDB. All partitions use 4096-byte FFS blocks and limi
 
 DOS7 allows long filenames and needs a 3.2 ROM. `SIZE_MIB=0` makes the smallest image which holds `DATA`. The default 1024 MiB image leaves unused space on larger cards.
 
+## Upgrade AmigaOS
+
+Pass the absolute path of a newer update package as Hyperion publishes it. `make release` builds the ROM and the image from it.
+
+```sh
+make release PROFILE=a600-furia UPDATE=/path/to/new-update.lha OUTPUT="$PWD/build/new"
+make release PROFILE=cd32-tf360 UPDATE=/path/to/new-update.lha OUTPUT="$PWD/build/new"
+```
+
+The update must be cumulative for 3.2. Its version comes from its contents. `UPDATE` also works with `make install`, `make rom`, `make prepare` and `make check`. The build stops if the package lacks a disk or a startup script which it needs, or if the read loop of the A600 driver has changed. The private manifest does not cover a package given this way. The build uses the checksums in the package if it has any, which 3.2.1 and 3.2.2 do not.
+
+To build from a certain ROM, add [`ROM`](roms.md#use-your-own-rom-files). Try the result in the [boot check](../boot/README.md) before you burn or write anything.
+
 ## Optional software collection
 
 Pass an absolute directory on the Docker host to either `make install` or `make pack`. Keep `OUTPUT` outside this tree.
@@ -46,9 +59,9 @@ find hardware licenses os roms software -type f -exec sha256sum {} + > manifests
 
 ## Installation choices
 
-The Python installer reads the licensed 3.2 CD and applies the cumulative 3.2.3 update directly. It uses the distribution disks to assemble the English PAL hard-drive installation, including GlowIcons, the hard-drive startup scripts, compressed updates, PAL monitor and machine-specific ROM modules. It preserves Amiga file protection using FS-UAE sidecars while staging. With physical ROMs older than 3.2.3, loading updated modules can cause extra startup resets. A [custom ROM](roms.md) avoids this on the CD32.
+The Python installer reads the licensed 3.2 CD and applies the cumulative update directly. It uses the distribution disks to assemble the English PAL hard-drive installation, including GlowIcons, the hard-drive startup scripts, compressed updates, PAL monitor and machine-specific ROM modules. It preserves Amiga file protection using FS-UAE sidecars while staging. If the physical ROM is older than the update, loading its modules can cause extra startup resets. A [custom ROM](roms.md) avoids this on the CD32.
 
-An A600 with a Furia needs a [custom ROM](roms.md). For another A600, burn `ks-323-600-real.bin` from `roms/a600/3.2.3/` in the private archive to a 27C400 without further byte swapping. The `ks-323-600-uae.bin` image beside it is the same ROM in emulator byte order. Both come from `Update3.2.3/ROMs/` in the 3.2.3 update.
+An A600 with a Furia needs a [custom ROM](roms.md). For another A600, burn the `A600` file ending in `.bin` from `ROMs/` in the update to a 27C400 without further byte swapping. The `.rom` file beside it is the same ROM in emulator byte order.
 
 The installer checks Workbench files and the selected ROM modules against the publisher's InstallCheck manifests before adding profile software. It checks the PAL driver in its active location and excludes the temporary editor backup `T/ed-backup`. The distribution MD5 records are compatibility checks. The private SHA-256 manifest pins the input archives.
 

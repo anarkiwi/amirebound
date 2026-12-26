@@ -13,7 +13,7 @@ import amirebound as app
 def test_kit(tmp_path, profile):
     archive = tmp_path / "archive"
     lines = []
-    for name in app.PROFILES[profile]:
+    for name in (*app.PROFILES[profile], app.UPDATE):
         app.write(archive, name, name.encode())
         if name == app.SLIP:
             with ZipFile(archive / name, "w") as package:
@@ -29,12 +29,16 @@ def test_kit(tmp_path, profile):
     args = ["prepare", profile, str(kit), "--archive", str(archive)]
     with patch("amirebound.prepare_media") as stage, patch(
         "amirebound.lhafile.Lhafile"
-    ) as lha:
+    ) as lha, patch("amirebound.Update") as update, patch(
+        "amirebound.main_rom", return_value=b"rom"
+    ) as rom:
         lha.return_value.namelist.side_effect = [[f"{n}/Install"] for n in range(6)]
         lha.return_value.read.side_effect = lambda name: name.encode()
         app.main(args)
         assert stage.call_args.args[2] == profile.split("-")[0]
-        assert (kit / "kickstart.rom").read_bytes().endswith(b"-uae.bin")
+        assert stage.call_args.args[3] == update.return_value
+        assert (kit / "kickstart.rom").read_bytes() == b"rom"
+        assert rom.call_args.args[3] is None
         if profile.startswith("a600"):
             assert (kit / "overlay/C/FuriaTune").read_bytes() == b"furiatune"
             config = kit / "overlay/Prefs/Env-Archive/IndivisionECSv2.conf"
@@ -59,9 +63,11 @@ def test_kit(tmp_path, profile):
         with pytest.raises(FileExistsError):
             app.main(args)
     (archive / app.BASE[0]).unlink()
-    (archive / app.BASE[1]).write_bytes(b"broken")
+    (archive / app.UPDATE).write_bytes(b"broken")
     with pytest.raises(ValueError, match="(?s)missing: .*checksum mismatch"):
         app.verify(archive, profile)
+    app.write(archive, app.BASE[0], app.BASE[0].encode())
+    app.verify(archive, profile, supplied=archive / "new.lha")
 
 
 def test_install_members(tmp_path):
@@ -132,7 +138,7 @@ def test_fast_softieee(tmp_path):
     library = tmp_path / "softieee.library"
     library.write_bytes(b"clean room")
     lines = []
-    for name in app.PROFILES["cd32-tf360"]:
+    for name in (*app.PROFILES["cd32-tf360"], app.UPDATE):
         app.write(archive, name, b"input")
         lines.append(f"{hashlib.sha256(b'input').hexdigest()}  {name}\n")
     app.write(archive, "manifests/inputs.sha256", "".join(lines).encode())
@@ -142,7 +148,9 @@ def test_fast_softieee(tmp_path):
 
     with patch("amirebound.prepare_media"), patch(
         "amirebound.accessories", vendor
-    ), patch("amirebound.FAST_SOFTIEEE", library):
+    ), patch("amirebound.FAST_SOFTIEEE", library), patch("amirebound.Update"), patch(
+        "amirebound.main_rom", return_value=b"rom"
+    ):
         args = ["--archive", str(archive), "--fast-softieee"]
         app.main(["prepare", "cd32-tf360", str(kit), *args])
         with pytest.raises(SystemExit):
@@ -176,7 +184,10 @@ def test_fast_fpu(tmp_path):
 def test_fast_fpu_options(tmp_path):
     args = ["--archive", str(tmp_path), "--size-mib", "768", str(tmp_path / "out")]
     with patch("amirebound.verify"), patch("amirebound.build_image") as build:
-        app.main(["install", "cd32-tf360", "--fast-fpu", *args])
+        new = ["--update", "new.lha", "--rom", "chips"]
+        app.main(["install", "cd32-tf360", "--fast-fpu", *new, *args])
+        assert build.call_args.kwargs["options"].update.name == "new.lha"
+        assert build.call_args.kwargs["options"].rom.name == "chips"
         assert build.call_args.kwargs["options"].fpu == app.FAST_FPU
         assert build.call_args.kwargs["options"].softieee is None
         app.main(["install", "cd32-tf360", "--fast-fpu", "--round-integers", *args])

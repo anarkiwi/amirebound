@@ -1,14 +1,39 @@
 """Assemble an English PAL Workbench from the original release and update disks."""
 
 import hashlib
+import re
 from pathlib import Path
 
-import lhafile
 import ncompress
 from amitools.fs.ADFSVolume import ADFSVolume
 from amitools.fs.MetaInfoFSUAE import MetaInfoFSUAE
 from amitools.fs.blkdev.BlkDevFactory import BlkDevFactory
 from tqdm import tqdm
+
+from media import RELEASE
+
+STAMP = re.compile(rb"(\d+)\.(\d+) \((\d+)\.(\d+)\.(\d+)\)")
+IF = re.compile(rb"^\s*If ", re.M)
+END = re.compile(rb"^\s*EndIf\b", re.M)
+STARTUP = "S/Startup-Sequence"
+# The ROM modules are loaded, with a reset, only if the ROM has older ones.
+MODULE_CHECK = re.compile(
+    rb"^Version exec\.library version \d+ >NIL:\nIf Warn\n.*?^EndIf\n", re.M | re.S
+)
+MODULES = (
+    "l/ram-handler",
+    "l/shell-seg",
+    "l/system-startup",
+    "libs/dos.library",
+    "libs/gadtools.library",
+    "libs/graphics.library",
+    "libs/intuition.library",
+    "libs/modules/bootmenu",
+)
+# These can be found by the name of their file.
+RESIDENTS = {Path(name).name for name in MODULES if name.endswith(".library")} | {
+    "ram-handler"
+}
 
 
 def _walk(directory, parent=Path()):
@@ -85,21 +110,11 @@ def _base(disk, path):
 
 
 def _modules(machine):
-    return {
-        "l/ram-handler",
-        "l/system-startup",
-        "l/shell-seg",
-        "libs/intuition.library",
-        "libs/modules/bootmenu",
-        "libs/graphics.library",
-        "libs/dos.library",
-        "libs/gadtools.library",
-        f"libs/{machine}/exec.library",
-    }
+    return {*MODULES, f"libs/{machine}/exec.library"}
 
 
 def _update(disk, path):
-    if disk == "DiskDoctor3.2.3":
+    if disk == "DiskDoctor":
         commands = {
             "dacontrol",
             "diskdoctor",
@@ -115,18 +130,18 @@ def _update(disk, path):
             return path
         return path if str(path).lower() == "devs/trackfile.device" else None
     if disk.startswith("Modules"):
-        machine = disk.removeprefix("Modules").split("_")[0].lower()
+        machine = disk.removeprefix("Modules").lower()
         return path if str(path).lower() in _modules(machine) else None
     if path.parts[0] == "Update":
         return {
             "Release": "Prefs/Env-Archive/Versions/Release",
-            "Startup-HardDrive.Z": "S/Startup-Sequence",
-            "Startup-HardDrive_NOMEMFKICK.Z": "S/Startup-Sequence_NOMEMFKICK",
-        }.get(path.name)
+            "Startup-HardDrive": "S/Startup-Sequence",
+            "Startup-HardDrive_NOMEMFKICK": "S/Startup-Sequence_NOMEMFKICK",
+        }.get(path.name.removesuffix(".Z"))
     return path if path.suffix == ".Z" and path.parts[0] != "IconUpdate" else None
 
 
-def destination(disk, path):
+def destination(disk, path, update=False):
     """Map a disk-relative path to its installed name, or omit it."""
     if str(path).lower() == "disk.info":
         return None
@@ -134,17 +149,15 @@ def destination(disk, path):
         return _storage(path)
     if disk == "GlowIcons3.2" and path == Path("Storage/Monitors/PAL.info"):
         return Path("Devs/Monitors/PAL.info")
+    name = RELEASE.sub("", disk)
     prefix = {
         "Locale-EN": "Locale",
-        "Locale3.2.3-EN": "Locale",
         "Fonts": "Fonts",
         "Backdrops3.2": "Prefs/Presets/Backdrops",
-    }.get(disk)
+    }.get(name)
     if prefix:
         return Path(prefix) / path
-    if disk.endswith("3.2.3"):
-        return _update(disk, path)
-    return _base(disk, path)
+    return _update(name, path) if update else _base(disk, path)
 
 
 class SystemTree:
@@ -173,9 +186,9 @@ class SystemTree:
             self.names[key] = self.resolve(path.parent) / path.name
         return self.names[key]
 
-    def install(self, image):
+    def install(self, image, update=False):
         for path, entry in _entries(image):
-            target = destination(image.stem, path)
+            target = destination(image.stem, path, update)
             if not target:
                 continue
             output = self.resolve(Path(str(target).removesuffix(".Z")))
@@ -187,8 +200,8 @@ class SystemTree:
             MetaInfoFSUAE().save_meta(str(output) + ".uaem", entry.get_meta_info())
 
 
-def install_os(kit, system, machine):
-    """Install 3.2, then apply the cumulative 3.2.3 release."""
+def install_os(kit, system, machine, version):
+    """Install 3.2, then apply a cumulative update."""
     tree = SystemTree(system)
     base = [
         "Install3.2",
@@ -204,45 +217,76 @@ def install_os(kit, system, machine):
     ]
     if machine == "a600":
         base.append("MMULibs")
-    update = [
-        "Update3.2.3",
-        "Classes3.2.3",
-        "DiskDoctor3.2.3",
-        "Extras3.2.3",
-        "Locale3.2.3-EN",
-        f"Modules{machine.upper()}_3.2.3",
-    ]
-    for version, disks in (("3.2", base), ("3.2.3", update)):
-        for name in tqdm(disks, desc=f"Installing {version}", unit="disk"):
-            tree.install(kit / version / f"{name}.adf")
+    for name in tqdm(base, desc="Installing 3.2", unit="disk"):
+        tree.install(kit / "3.2" / f"{name}.adf")
+    disks = {RELEASE.sub("", path.stem): path for path in (kit / version).iterdir()}
+    order = ("Update", "Classes", "DiskDoctor", "Extras", "Locale-EN")
+    order = [name for name in (*order, f"Modules{machine.upper()}") if name in disks]
+    for name in tqdm(order, desc=f"Installing {version}", unit="disk"):
+        tree.install(disks[name], update=True)
+    if not (system / STARTUP).is_file():
+        raise ValueError(f"update {version} has no startup script")
 
 
-def verify_system(update, system, machine):
-    """Check the installed files against the publisher's private manifests."""
-    paths = {
+def edit_script(script, old, new):
+    """Replace the only occurrence of some text."""
+    content = script.read_bytes()
+    if content.count(old) != 1:
+        raise ValueError(f"expected {old!r} once in {script}")
+    script.write_bytes(content.replace(old, new))
+
+
+def _files(system):
+    """Map lower case names to the installed files."""
+    return {
         p.relative_to(system).as_posix().lower(): p
         for p in system.rglob("*")
         if p.is_file()
     }
+
+
+def check_modules(system):
+    """Let startup load the ROM modules only if the ROM lacks the newest one."""
+    paths = _files(system)
+    stamps = {}
+    for name in MODULES:
+        match = STAMP.search(paths[name].read_bytes())
+        if match:
+            version, revision, day, month, year = map(int, match.groups())
+            stamps[(year, month, day)] = (Path(name).name, version, revision)
+    name, version, revision = stamps[max(stamps)]
+    if name not in RESIDENTS:
+        raise ValueError(f"startup cannot check the version of {name}")
+    script = system / STARTUP
+    checks = MODULE_CHECK.findall(script.read_bytes())
+    if len(checks) != 1 or len(IF.findall(checks[0])) != len(END.findall(checks[0])):
+        raise ValueError(f"expected one check of the ROM in {script}")
+    guard = f"Version {name} version {version} revision {revision} >NIL:\nIf Warn\n"
+    edit_script(script, checks[0], guard.encode("ascii") + checks[0] + b"EndIf\n")
+
+
+def verify_system(update, system, machine):
+    """Check the installed files against the publisher's private manifests."""
+    paths = _files(system)
     paths["storage/monitors/pal"] = system / "Devs/Monitors/PAL"
-    with update.open("rb") as stream:
-        package = lhafile.Lhafile(stream)
-        for group in ("FILES", "MODULES"):
-            records = package.read(f"Update3.2.3/InstallCheck/AOS_{group}_MD5").decode(
-                "latin1"
-            )
-            for line in tqdm(records.splitlines(), desc=group, unit="file"):
-                expected, name = line.split("  SYS:", 1)
-                key = name.lower()
-                if key == "t/ed-backup":
-                    continue
-                if group == "MODULES" and key not in _modules(machine):
-                    continue
-                if (
-                    key not in paths
-                    or hashlib.md5(
-                        paths[key].read_bytes(), usedforsecurity=False
-                    ).hexdigest()
-                    != expected
-                ):
-                    raise ValueError(f"OS file missing or different: {name}")
+    for group in ("FILES", "MODULES"):
+        records = update.read(f"InstallCheck/AOS_{group}_MD5")
+        if records is None:
+            tqdm.write(f"Update {update.version} has no checksums of its {group}")
+            continue
+        lines = records.decode("latin1").splitlines()
+        for line in tqdm(lines, desc=group, unit="file"):
+            expected, name = line.split("  SYS:", 1)
+            key = name.lower()
+            if key == "t/ed-backup":
+                continue
+            if group == "MODULES" and key not in _modules(machine):
+                continue
+            if (
+                key not in paths
+                or hashlib.md5(
+                    paths[key].read_bytes(), usedforsecurity=False
+                ).hexdigest()
+                != expected
+            ):
+                raise ValueError(f"OS file missing or different: {name}")

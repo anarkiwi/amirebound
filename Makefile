@@ -38,24 +38,36 @@ KICKSTART_MOUNT = --mount "type=bind,src=$(KICKSTARTS),dst=/kickstarts,readonly"
 KICKSTART_ARG = --kickstarts /kickstarts
 endif
 
-.PHONY: rom install image check prepare pack test collection selection
+ifneq ($(strip $(UPDATE)),)
+NEW_MOUNT = --mount "type=bind,src=$(UPDATE),dst=/update.lha,readonly"
+NEW_ARG = --update /update.lha
+endif
+
+ifneq ($(strip $(ROM)),)
+ROM_MOUNT = --mount "type=bind,src=$(ROM),dst=/rom,readonly"
+ROM_ARG = --rom /rom
+endif
+
+.PHONY: release rom install image check prepare pack test collection selection
 install: image
 	mkdir -p "$(OUTPUT)"
-	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(DATA_MOUNT) $(WHD_MOUNT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) $(WHD_ARG) $(DIAG_ARG) $(CPU_ARG) $(FPU_ARG)
+	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(DATA_MOUNT) $(WHD_MOUNT) $(NEW_MOUNT) $(ROM_MOUNT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) $(WHD_ARG) $(DIAG_ARG) $(CPU_ARG) $(FPU_ARG) $(NEW_ARG) $(ROM_ARG)
+
+release: rom install
 
 image:
 	docker build -t $(IMAGE) .
 
 rom: image
 	mkdir -p "$(OUTPUT)"
-	$(RUN) --tmpfs /tmp:mode=1777 --entrypoint python $(INPUT) $(OUT) $(IMAGE) rom.py $(firstword $(subst -, ,$(PROFILE))) /out/rom
+	$(RUN) --tmpfs /tmp:mode=1777 --entrypoint python $(INPUT) $(OUT) $(NEW_MOUNT) $(ROM_MOUNT) $(IMAGE) rom.py $(firstword $(subst -, ,$(PROFILE))) /out/rom $(NEW_ARG) $(ROM_ARG)
 
 check: image
-	$(RUN) $(INPUT) $(IMAGE) check $(PROFILE)
+	$(RUN) $(INPUT) $(NEW_MOUNT) $(IMAGE) check $(PROFILE) $(NEW_ARG)
 
 prepare: image
 	mkdir -p "$(OUTPUT)"
-	$(RUN) $(INPUT) $(OUT) $(IMAGE) prepare $(PROFILE) /out/$(PROFILE) $(CPU_ARG)
+	$(RUN) $(INPUT) $(OUT) $(NEW_MOUNT) $(ROM_MOUNT) $(IMAGE) prepare $(PROFILE) /out/$(PROFILE) $(CPU_ARG) $(NEW_ARG) $(ROM_ARG)
 
 pack: image
 	$(RUN) $(OUT) $(DATA_MOUNT) $(IMAGE) pack /out/$(PROFILE)/system /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) --overlay /out/$(PROFILE)/overlay
