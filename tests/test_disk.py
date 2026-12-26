@@ -83,6 +83,7 @@ def test_disk(tmp_path, with_data):
                 assert slave.get_file_data() == b"slave"
                 assert slave.get_meta_info().get_protect_str() == "-s--rwed"
                 assert not volume.get_path_name(FSString(title + ".uaem"))
+                assert volume.get_path_name(FSString("Contents.gz")).is_file()
             elif i:
                 assert not volume.get_root_dir().get_entries()
             else:

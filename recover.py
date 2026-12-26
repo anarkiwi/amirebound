@@ -4,14 +4,30 @@ import argparse
 import hashlib
 import json
 import struct
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from amitools.fs.ADFSVolume import ADFSVolume
 from amitools.fs.MetaInfoFSUAE import MetaInfoFSUAE
 from amitools.fs.blkdev.BlkDevFactory import BlkDevFactory
+from amitools.fs.blkdev.RawBlockDevice import RawBlockDevice
+from amitools.fs.rdb.RDisk import RDisk
 from tqdm import tqdm
+
+
+@contextmanager
+def open_disk(path, read_only=True):
+    """Open the partition table of a disk or image."""
+    raw = RawBlockDevice(str(path), read_only=read_only)
+    raw.open()
+    try:
+        disk = RDisk(raw)
+        if not disk.open():
+            raise ValueError(f"No Amiga partition table: {path}")
+        yield disk
+    finally:
+        raw.close()
 
 
 def _string(header, start):
@@ -64,7 +80,7 @@ def slave_header(data):
     return result
 
 
-def _entries(directory, parent=Path()):
+def walk(directory, parent=Path()):
     for node in directory.get_entries_sorted_by_name():
         name = node.name.get_unicode_name()
         if name in ("", ".", "..") or "/" in name or name.lower().endswith(".uaem"):
@@ -72,7 +88,7 @@ def _entries(directory, parent=Path()):
         path = parent / name
         yield node, path
         if node.is_dir():
-            yield from _entries(node, path)
+            yield from walk(node, path)
         node.flush()
     directory.check_entries()
 
@@ -80,7 +96,7 @@ def _entries(directory, parent=Path()):
 def _extract(volume, root, index):
     metadata = MetaInfoFSUAE()
     for node, path in tqdm(
-        _entries(volume.get_root_dir()), desc="Recovering", unit="entry"
+        walk(volume.get_root_dir()), desc="Recovering", unit="entry"
     ):
         target = root / path
         if node.is_dir():

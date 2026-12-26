@@ -36,9 +36,9 @@ def test_recovery(tmp_path):
     create_disk(system, image, 0, data=data)
     output = tmp_path / "extracted"
     main([str(image), str(output)])
-    entry, other = map(
-        json.loads, (output / "inventory.jsonl").read_text("utf-8").splitlines()
-    )
+    lines = (output / "inventory.jsonl").read_text("utf-8").splitlines()
+    record, entry, other = map(json.loads, lines)
+    assert record["path"] == "Contents.gz"
     assert entry["path"] == "Games/Example.Slave"
     assert entry["sha256"] == hashlib.sha256(blob).hexdigest()
     assert entry["slave"] == {

@@ -14,7 +14,7 @@ make install PROFILE=cd32-tf360
 make test
 ```
 
-`make collection` merges games and demos from old backups, and `make selection` picks those a machine can run. See the [library guide](docs/library.md).
+`make collection` merges games and demos from old backups, and `make selection` picks those a machine can run. See the [library guide](docs/library.md). `make sync` [updates the games on a card](docs/sync.md) and keeps its settings and saves.
 
 `make rom` builds [custom ROMs](docs/roms.md) for these machines, from your own ROM files if you wish. `make release` builds the ROM and the image together.
 
