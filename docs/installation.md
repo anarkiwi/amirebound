@@ -29,7 +29,7 @@ Pass an absolute directory on the Docker host to either `make install` or `make 
 make install PROFILE=cd32-tf360 DATA="$PWD/build/collection" SIZE_MIB=8192 OUTPUT="$PWD/build/card"
 ```
 
-The directory must already exist. Docker mounts it read-only. Its contents go directly into the root of `user:`. For example, `collection/Games` becomes `user:Games`. Use unpacked files and include any FS-UAE `.uaem` sidecars to preserve protection bits and comments. The packer rejects symlinks and case collisions. Folders in the top two levels get a drawer icon if they have none. Leave room for filesystem overhead when choosing a size.
+The directory must already exist. Docker mounts it read-only. Its contents go directly into the root of `user:`. For example, `collection/Games` becomes `user:Games`. Use unpacked files and include any FS-UAE `.uaem` sidecars to preserve protection bits and comments. The packer rejects symlinks and case collisions. Folders in the top two levels get a drawer icon if they have none. Icons in the top three levels lose their saved positions, so Workbench arranges them without overlaps. Leave room for filesystem overhead when choosing a size.
 
 The Python CLI accepts `--data PATH` for both commands. Omit the option for an empty `user` partition.
 

@@ -1,5 +1,7 @@
 """Read back newly formatted Amiga partitions."""
 
+from contextlib import contextmanager
+
 import pytest
 from amitools.fs.ADFSVolume import ADFSVolume
 from amitools.fs.DosType import DOS3, DOS7
@@ -9,6 +11,26 @@ from amitools.fs.blkdev.RawBlockDevice import RawBlockDevice
 from amitools.fs.rdb.RDisk import RDisk
 
 from disk import create_disk, fitted_mib
+from icons import unplaced
+
+
+@contextmanager
+def volumes(image):
+    """Open the filesystem of every partition."""
+    raw = RawBlockDevice(str(image), read_only=True)
+    raw.open()
+    try:
+        disk = RDisk(raw)
+        assert disk.open()
+        devices = [part.create_blkdev() for part in disk.parts]
+        for device in devices:
+            device.open()
+        opened = [ADFSVolume(device) for device in devices]
+        for volume in opened:
+            volume.open()
+        yield opened
+    finally:
+        raw.close()
 
 
 @pytest.mark.parametrize("with_data", [False, True])
@@ -70,6 +92,38 @@ def test_disk(tmp_path, with_data):
                 assert not volume.get_path_name(FSString("S/Startup-Sequence.uaem"))
     finally:
         raw.close()
+
+
+def test_icons(tmp_path):
+    """Drawers and titles are arranged by Workbench, but a title keeps its layout."""
+    placed = bytes.fromhex("e310") + bytes(56) + b"position" + b"image"
+    free = placed.replace(b"position", bytes.fromhex("80000000") * 2)
+    source, data = tmp_path / "system", tmp_path / "data"
+    default = source / "Prefs/Env-Archive/Sys/def_drawer.info"
+    default.parent.mkdir(parents=True)
+    default.write_bytes(placed)
+    (data / "Games/A/Title").mkdir(parents=True)
+    for name in ("Games/A/Title.info", "Games/A/Title/Play.INFO"):
+        (data / name).write_bytes(placed)
+    sidecar = data / "Games/A/Title.info.uaem"
+    sidecar.write_text("-s--rwed 2023-01-01 00:00:00.00 \n", encoding="utf-8")
+    output = tmp_path / "disk.img"
+    create_disk(source, output, 0, data=data)
+    with volumes(output) as (system, state, user):
+        assert system.read_file(FSString(str(default.relative_to(source)))) == placed
+        assert state.read_file(FSString("Saves.info")) == free
+        for name in ("Games.info", "Games/A.info", "Games/A/Title.info"):
+            assert user.read_file(FSString(name)) == free
+        assert user.read_file(FSString("Games/A/Title/Play.INFO")) == placed
+        title = user.get_path_name(FSString("Games/A/Title.info"))
+        assert title.get_meta_info().get_protect_str() == "-s--rwed"
+        assert not user.get_path_name(FSString("Games/A/Title.info.uaem"))
+
+
+@pytest.mark.parametrize("content", [b"", b"text", bytes.fromhex("e310")])
+def test_not_an_icon(content):
+    """Files which are not whole icons stay as they are."""
+    assert unplaced(content) == content
 
 
 def test_fitted(tmp_path):

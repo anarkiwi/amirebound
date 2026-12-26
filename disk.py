@@ -13,10 +13,14 @@ from amitools.fs.block.rdb.PartitionBlock import PartitionBlock
 from amitools.fs.rdb.RDisk import RDisk
 from tqdm import tqdm
 
+from icons import unplaced
+
 SYSTEM_MIB = 256
 STATE_MIB = 256
 SPARE_MIB = 16
 BLOCK = 4096
+# Titles are in drawers such as Games/A. Their own drawers keep their layout.
+TITLE_LEVEL = 3
 MAX_TRANSFER = 0x1FE00
 DRAWER_ICON = FSString("Prefs/Env-Archive/Sys/def_drawer.info")
 
@@ -61,16 +65,27 @@ def _apply_overlay(volume, overlay):
 
 
 class _Packer(Imager):
-    def __init__(self, progress):
+    """Pack a directory. Icons in the top levels lose their saved positions."""
+
+    def __init__(self, progress, unplaced_levels):
         super().__init__()
         self.progress = progress
+        self.unplaced_levels = unplaced_levels
 
     def pack_entry(self, in_path, parent_node):
-        super().pack_entry(in_path, parent_node)
+        name = Path(in_path).name
+        parent = parent_node.get_node_path_name().get_unicode()
+        path = self.pack_ami_path(parent, name)
+        if name.lower().endswith(".info") and path.count("/") < self.unplaced_levels:
+            icon = unplaced(Path(in_path).read_bytes())
+            meta = self.pack_meta_info(in_path, path)
+            parent_node.create_file(FSString(name), icon, meta, False).flush()
+        else:
+            super().pack_entry(in_path, parent_node)
         self.progress.update()
 
 
-def _pack(volume, source, output):
+def _pack(volume, source, output, unplaced_levels=0):
     if not source.is_dir() or source.is_symlink():
         raise NotADirectoryError(source)
     if output.resolve().is_relative_to(source.resolve()):
@@ -81,7 +96,7 @@ def _pack(volume, source, output):
             raise ValueError(f"Unexpected staging entry: {entry}")
         count += 1
     with tqdm(total=count, desc=f"Packing {volume.name}", unit="entry") as progress:
-        imager = _Packer(progress)
+        imager = _Packer(progress, unplaced_levels)
         imager.pack_begin(str(source))
         for entry in sorted(source.iterdir()):
             imager.pack_entry(str(entry), volume.get_root_dir())
@@ -138,7 +153,7 @@ def create_disk(
         if overlay is not None:
             _apply_overlay(system, overlay)
         icon = system.get_path_name(DRAWER_ICON)
-        icon = icon and icon.get_file_data()
+        icon = icon and unplaced(icon.get_file_data())
         system.close()
         state = _format(disk, "state", (SYSTEM_MIB + 1, last), buffers=30)
         state.create_dir(FSString("Saves"))
@@ -147,7 +162,7 @@ def create_disk(
         state.close()
         user = _format(disk, "user", (last + 1, size_mib - 1))
         if data is not None:
-            _pack(user, data, output)
+            _pack(user, data, output, TITLE_LEVEL)
             if icon:
                 _add_drawer_icons(user, data, icon)
         user.close()

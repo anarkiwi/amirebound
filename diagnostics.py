@@ -5,6 +5,8 @@ from pathlib import Path
 
 import lhafile
 
+from icons import unplaced
+
 SCRIPTS = Path(__file__).with_name("scripts")
 XSYSINFO = "software/diagnostics/xSysInfo-0.12.0.lha"
 SYSINFO = "software/diagnostics/SysInfo-4.4.lha"
@@ -44,9 +46,13 @@ def install_diagnostics(archive, system, machine):
         with (archive / package).open("rb") as stream:
             source = READERS[Path(package).suffix](stream)
             for member, target in members.items():
-                (system / target).write_bytes(source.read(member))
-    icon = (system / SCRIPT_ICON).read_bytes()
+                content = source.read(member)
+                if target.endswith(".info"):
+                    content = unplaced(content)
+                (system / target).write_bytes(content)
+    icon = unplaced((system / SCRIPT_ICON).read_bytes())
     for name in ("Hardware Report", "Check Furia")[: 2 if machine == "a600" else 1]:
         (drawer / name).write_bytes((SCRIPTS / name).read_bytes())
         (drawer / f"{name}.info").write_bytes(icon)
-    (system / "Diagnostics.info").write_bytes((system / DRAWER_ICON).read_bytes())
+    drawer_icon = unplaced((system / DRAWER_ICON).read_bytes())
+    (system / "Diagnostics.info").write_bytes(drawer_icon)

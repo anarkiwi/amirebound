@@ -12,7 +12,7 @@
 
 ## Check a Furia EC020
 
-1. Run **Check Furia** from a cold start. Every line should say `PASS`. The card adds 8 MB of fast RAM by itself. FuriaTune's `addmem` option adds the other 1.5 MB. The PCMCIA mode, started by holding Ctrl and both Amiga keys for three seconds, removes 4 MB.
+1. Run **Check Furia** from a cold start. Every line should say `PASS`. The card adds 8 MB of fast RAM by itself. Another 1.5 MB appears by itself on some cards, and FuriaTune's `addmem` option adds it on others. The PCMCIA mode, started by holding Ctrl and both Amiga keys for three seconds, removes 4 MB.
 2. Run **SysInfo** and choose Speed. The manual of the card shows these figures with `FuriaTune shadowrom ide on` active.
 
 | Measurement | Manual |
