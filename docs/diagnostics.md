@@ -25,3 +25,14 @@
 
 3. Run **AmigaTestKit**, choose the memory test and let it make several passes over all memory. Errors can come from a bad contact, the power supply or a memory chip.
 4. Repeat the first step once the machine is warm. Results which change with temperature point to the contacts between the card and the CPU, or to aged capacitors.
+
+## Check a CD32 with a TF360
+
+1. Run **xSysInfo**. It should show a 68LC060 at 50 MHz, 128 MB of fast RAM and 2 MB of chip RAM. With the custom ROM it shows OS 3.2.2 and ROM 47.96, because the ROM keeps the 3.2 version number. It shows a 68882 when the FPU emulator is active.
+2. Run a program which needs an FPU. The demo When We Ride On Our Enemies by Skarla is one. If it is in your collection, start it from a Shell:
+
+```
+Stack 100000
+CD user:Demos/W/WhenWeRideAGA
+Ride.exe
+```

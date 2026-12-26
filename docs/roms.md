@@ -22,6 +22,8 @@ The stock 3.2.1 and 3.2.3 ROMs stop at a black screen when a drive is connected.
 
 With the 3.2 ROM the startup script loads newer modules and resets the machine. A reset at that point can hang until the reset button is pressed. The custom ROM already has these modules, so the script does not reset. It checks for `ram-handler` 47.57, and still loads the modules with an older ROM. `exec.library`, `scsi.device` and the extended ROM stay as they are in 3.2.
 
+This ROM and an image with `FAST_FPU=1` work on CD32s with a TF360 and a 68LC060. If a CD32 starts without the TF360, but shows changing colours with it, clean the contacts and refit the TF360 first.
+
 The CD32 has [one 1 MB chip](https://eab.abime.net/showthread.php?p=541097). Bank 0 is its first half and holds the even words. Bank 1 is its second half and holds the odd words.
 
 ## How modules are placed
