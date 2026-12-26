@@ -25,7 +25,7 @@ FREE = 0xFF
 
 
 class Recipe(NamedTuple):
-    """How to change a ROM, and how its chips hold it."""
+    """How to change a ROM, and how its chip holds it."""
 
     sources: tuple[str, ...]
     release: str
@@ -62,16 +62,16 @@ RECIPES = {
 }
 
 
-def join(chips):
-    """Interleave the words of the chips, which are in burner byte order."""
-    words = [np.frombuffer(chip, "<u2") for chip in chips]
+def join(banks):
+    """Interleave the words of the banks, which are in burner byte order."""
+    words = [np.frombuffer(bank, "<u2") for bank in banks]
     return np.stack(words, axis=1).ravel().astype(">u2").tobytes()
 
 
 def split(image, count):
     """Reverse join."""
     words = np.frombuffer(image, ">u2").reshape(-1, count)
-    return [words[:, chip].astype("<u2").tobytes() for chip in range(count)]
+    return [words[:, bank].astype("<u2").tobytes() for bank in range(count)]
 
 
 def with_checksum(rom):
@@ -199,7 +199,7 @@ def rebuild(rom, current, new, shift):
 
 
 def build(archive, machine):
-    """Return the chip images and the main ROM in emulator byte order."""
+    """Return the banks of the chip, and the main ROM in emulator byte order."""
     recipe = RECIPES[machine]
     verify_files(archive, recipe.sources)
     image = join([(archive / name).read_bytes() for name in recipe.sources])
@@ -230,11 +230,11 @@ def main(args=None):
     parser.add_argument("output", type=Path)
     parser.add_argument("--archive", type=Path, default=Path("/archive"))
     opts = parser.parse_args(args)
-    chips, rom, places = build(opts.archive, opts.machine)
-    files = {f"{opts.machine}-emulator.bin": rom}
-    for i, chip in enumerate(chips):
-        name = f"-bank-{i}" if len(chips) > 1 else ""
-        files[f"{opts.machine}-burn{name}.bin"] = chip
+    banks, rom, places = build(opts.archive, opts.machine)
+    files = {
+        f"{opts.machine}-emulator.bin": rom,
+        f"{opts.machine}-burn.bin": b"".join(banks),
+    }
     opts.output.mkdir(parents=True, exist_ok=True)
     for name, data in files.items():
         with (opts.output / name).open("xb") as stream:
