@@ -11,7 +11,15 @@ make install PROFILE=cd32-tf360
 
 Choose an integer `SIZE_MIB` that fits your card. Each build creates a new sparse file named after its profile. Output needs hard-link support. Set `OUTPUT` to a fresh absolute directory to repeat a build. The default is the ignored `build/` directory in the checkout.
 
-The first MiB contains the RDB. The bootable `flash` partition occupies 304 MiB. The remainder is `flash2`. Both use 4096-byte FFS blocks and default to DOS3. The default 1024 MiB image leaves unused space on larger cards.
+The first MiB contains the RDB. All partitions use 4096-byte FFS blocks and limit transfers to `0x1FE00` bytes, which is safe for every IDE driver.
+
+| Partition | Size | Filesystem | Contents |
+|---|---|---|---|
+| `system` | 256 MiB, boots | DOS3 | Workbench, drivers and WHDLoad |
+| `state` | 256 MiB | DOS7 | WHDLoad saves and your own files |
+| `user` | The rest | DOS7 | Games, demos and applications |
+
+DOS7 allows long filenames and needs a 3.2 ROM. `SIZE_MIB=0` makes the smallest image which holds `DATA`. The default 1024 MiB image leaves unused space on larger cards.
 
 ## Optional software collection
 
@@ -21,9 +29,9 @@ Pass an absolute directory on the Docker host to either `make install` or `make 
 make install PROFILE=cd32-tf360 DATA="$PWD/build/collection" SIZE_MIB=8192 OUTPUT="$PWD/build/card"
 ```
 
-The directory must already exist. Docker mounts it read-only. Its contents go directly into the root of `flash2:` using DOS7 FFS for long filenames. For example, `collection/Games` becomes `flash2:Games`. Use unpacked files and include any FS-UAE `.uaem` sidecars to preserve protection bits and comments. The packer rejects symlinks and case collisions. Leave room for filesystem overhead when sizing the image.
+The directory must already exist. Docker mounts it read-only. Its contents go directly into the root of `user:`. For example, `collection/Games` becomes `user:Games`. Use unpacked files and include any FS-UAE `.uaem` sidecars to preserve protection bits and comments. The packer rejects symlinks and case collisions. Folders in the top two levels get a drawer icon if they have none. Icons in the top three levels are arranged by name in rows which fit a PAL screen. Leave room for filesystem overhead when choosing a size.
 
-The Python CLI accepts `--data PATH` for both commands. Omit the option for an empty DOS3 data partition.
+The Python CLI accepts `--data PATH` for both commands. Omit the option for an empty `user` partition.
 
 ## Private inputs
 
@@ -54,7 +62,7 @@ The serial WiFi bridge must already be configured. Roadshow starts SLIP on seria
 
 Run the [offline FS-UAE boot check](../boot/README.md) with the private ROMs to capture the startup sequence.
 
-Boot a copy of each image first. Confirm Workbench starts from flash, flash2 mounts and the system cold boots with the installed ROMs. On the physical CD32 check the Slip interface, gateway reachability, DNS, HTTPS and IBrowse registration. CI uses synthetic floppies and reads back files and protection flags from generated images.
+Boot a copy of each image first. Confirm Workbench starts from system, state and user mount and the system cold boots with the installed ROMs. On the physical CD32 check the Slip interface, gateway reachability, DNS, HTTPS and IBrowse registration. CI uses synthetic floppies and reads back files and protection flags from generated images.
 
 ## Separate media and packing commands
 
@@ -72,14 +80,13 @@ docker run --rm --network none --read-only --user "$(id -u):$(id -g)" \
     --entrypoint python amirebound:local recover.py /source.img /out/recovered
 ```
 
-Set `ARCHIVE` to the private archive root on the Docker host first. The default partition is `flash2`. Use `--partition NAME` for another FFS partition. Recovery needs a fresh destination and space for the unpacked data plus a metadata sidecar for every entry. It writes `data/` and `inventory.jsonl`. Each file has a path, byte count and SHA-256. Recognised WHDLoad slave headers supply memory sizes in bytes, chipset flags and available title and Kickstart information. The version field is the required WHDLoad interface version. Negative expansion memory is optional. Check the release documentation for accelerator and FPU compatibility.
+Set `ARCHIVE` to the private archive root on the Docker host first. The default partition is `user`. Cards from earlier versions need `--partition flash2`. Use `--partition NAME` for another FFS partition. Recovery needs a fresh destination and space for the unpacked data plus a metadata sidecar for every entry. It writes `data/` and `inventory.jsonl`. Each file has a path, byte count and SHA-256. Recognised WHDLoad slave headers supply memory sizes in bytes, chipset flags and available title and Kickstart information. The version field is the required WHDLoad interface version. Negative expansion memory is optional. Check the release documentation for accelerator and FPU compatibility.
 
 ## WHDLoad
 
-For `make install`, set `WHDLOAD` to an absolute directory containing [WHDLoad_dev.lha](https://www.whdload.de/) and optionally a `Kickstarts/` directory with licensed ROMs and their matching `.RTB` files. Pin and verify these private inputs separately. The installer adds WHDLoad, WHDLoadCD32, WHDInfo, DIC, RawDIC and Patcher to C, installs ROM pairs in Devs/Kickstarts and directs saves to `flash2:Saves`. The installer requires a `Saves` drawer in the data tree. Create it before building and back it up before replacing a card.
+For `make install`, set `WHDLOAD` to an absolute directory containing [WHDLoad_dev.lha](https://www.whdload.de/) and optionally a `Kickstarts/` directory with licensed ROMs and their matching `.RTB` files. Pin and verify these private inputs separately. The installer adds WHDLoad, WHDLoadCD32, WHDInfo, DIC, RawDIC and Patcher to C, installs ROM pairs in Devs/Kickstarts and directs saves to `state:Saves`. Back up `state` before replacing a card.
 
 ```sh
-mkdir -p build/selection/Saves
 make install PROFILE=a600-furia WHDLOAD="$PWD/build/runtime" \
     DATA="$PWD/build/selection" OUTPUT="$PWD/build/a600-card" SIZE_MIB=2048
 ```

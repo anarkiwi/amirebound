@@ -396,7 +396,7 @@ def export(collection, chosen, output):
     """Unpack titles into the drawers of a data partition."""
     with TemporaryDirectory(dir=output.parent) as tmp:
         root = Path(tmp) / "data"
-        (root / "Saves").mkdir(parents=True)
+        root.mkdir()
         for title in tqdm(chosen, desc="Exporting", unit="title"):
             initial = title["name"][0].upper()
             letter = initial if "A" <= initial <= "Z" else "0_9"

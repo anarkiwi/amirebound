@@ -102,7 +102,7 @@ def _extract(volume, root, index):
         metadata.save_meta(str(target) + ".uaem", node.get_meta_info())
 
 
-def recover(image, output, partition="flash2"):
+def recover(image, output, partition="user"):
     if output.exists():
         raise FileExistsError(output)
     with TemporaryDirectory(dir=output.parent) as tmp:
@@ -124,7 +124,7 @@ def main(args=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--partition", default="flash2")
+    parser.add_argument("--partition", default="user")
     args = parser.parse_args(args)
     recover(args.image, args.output, args.partition)
 

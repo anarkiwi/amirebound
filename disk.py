@@ -13,12 +13,25 @@ from amitools.fs.block.rdb.PartitionBlock import PartitionBlock
 from amitools.fs.rdb.RDisk import RDisk
 from tqdm import tqdm
 
-SYSTEM_MIB = 304
+from icons import arrange, full_screen
+
+SYSTEM_MIB = 256
+STATE_MIB = 256
+SPARE_MIB = 16
+BLOCK = 4096
+MAX_TRANSFER = 0x1FE00
+DRAWER_ICON = FSString("Prefs/Env-Archive/Sys/def_drawer.info")
 
 
-def _format(disk, name, cylinders, flags=0, dos_type=DOS3):
+def _format(disk, name, cylinders, *, boot=False, buffers=128):
+    dos_type = DOS3 if boot else DOS7
     partition = disk.add_partition(
-        FSString(name), cylinders, flags=flags, dos_type=dos_type, fs_block_size=4096
+        FSString(name),
+        cylinders,
+        flags=PartitionBlock.FLAG_BOOTABLE if boot else 0,
+        dos_type=dos_type,
+        fs_block_size=BLOCK,
+        more_dos_env=[("max_transfer", MAX_TRANSFER), ("num_buffer", buffers)],
     )
     device = partition.create_blkdev()
     device.open()
@@ -50,16 +63,26 @@ def _apply_overlay(volume, overlay):
 
 
 class _Packer(Imager):
-    def __init__(self, progress):
+    """Pack a directory, replacing the contents of some files."""
+
+    def __init__(self, progress, contents):
         super().__init__()
         self.progress = progress
+        self.contents = contents
 
     def pack_entry(self, in_path, parent_node):
-        super().pack_entry(in_path, parent_node)
+        name = Path(in_path).name
+        path = self.pack_ami_path(parent_node.get_node_path_name().get_unicode(), name)
+        if path in self.contents:
+            meta = self.pack_meta_info(in_path, path)
+            content = self.contents[path]
+            parent_node.create_file(FSString(name), content, meta, False).flush()
+        else:
+            super().pack_entry(in_path, parent_node)
         self.progress.update()
 
 
-def _pack(volume, source, output):
+def _pack(volume, source, output, contents=()):
     if not source.is_dir() or source.is_symlink():
         raise NotADirectoryError(source)
     if output.resolve().is_relative_to(source.resolve()):
@@ -70,10 +93,58 @@ def _pack(volume, source, output):
             raise ValueError(f"Unexpected staging entry: {entry}")
         count += 1
     with tqdm(total=count, desc=f"Packing {volume.name}", unit="entry") as progress:
-        imager = _Packer(progress)
+        imager = _Packer(progress, contents)
         imager.pack_begin(str(source))
         for entry in sorted(source.iterdir()):
             imager.pack_entry(str(entry), volume.get_root_dir())
+
+
+def _title_icons(data, drawer):
+    """Arrange the icons of titles and of the drawers above them, by path.
+
+    Drawers without an icon get the given one.
+    """
+    if not data.is_dir():
+        raise NotADirectoryError(data)
+    result = {}
+    parents = [data]
+    for level in range(3):
+        for parent in parents:
+            icons = {
+                path.name: path.read_bytes()
+                for path in parent.iterdir()
+                if path.name.lower().endswith(".info") and path.is_file()
+            }
+            if drawer and level < 2:
+                present = {name.lower() for name in icons}
+                names = (f"{path.name}.info" for path in parent.glob("*/"))
+                icons |= {n: drawer for n in names if n.lower() not in present}
+            for name, icon in arrange(icons).items():
+                result[(parent / name).relative_to(data).as_posix()] = icon
+        parents = [path for parent in parents for path in parent.glob("*/")]
+    return result
+
+
+def _pack_titles(volume, data, output, drawer):
+    icons = _title_icons(data, drawer)
+    _pack(volume, data, output, icons)
+    for name, icon in icons.items():
+        if not (data / name).exists():
+            volume.write_file(icon, FSString(name))
+
+
+def fitted_mib(data):
+    """Size a disk whose last partition just holds the data and some spare room."""
+    pointers = BLOCK // 4 - 56
+    blocks = 0
+    for path in data.rglob("*") if data else ():
+        if path.suffix in (".uaem", ".xdfmeta"):
+            continue
+        content = 0 if path.is_dir() else -(-path.stat().st_size // BLOCK)
+        blocks += content + max(1, -(-content // pointers))
+    bitmaps = -(-blocks // (BLOCK * 8 - 32))
+    used = -(-(blocks + bitmaps) * BLOCK // 2**20)
+    return 1 + SYSTEM_MIB + STATE_MIB + used + SPARE_MIB
 
 
 def create_disk(
@@ -83,9 +154,14 @@ def create_disk(
     overlay: Path | None = None,
     data: Path | None = None,
 ) -> None:
-    """Create flash and flash2. Honor .uaem sidecars and sibling .xdfmeta."""
-    if size_mib < SYSTEM_MIB + 2:
-        raise ValueError("Allow one MiB each for the RDB and data partition")
+    """Create system, state and user. Honor .uaem sidecars and sibling .xdfmeta.
+
+    A size of zero makes the smallest disk which holds the data.
+    """
+    size_mib = size_mib or fitted_mib(data)
+    last = SYSTEM_MIB + STATE_MIB
+    if size_mib < last + 2:
+        raise ValueError("Allow one MiB each for the RDB and user partition")
     if output.exists():
         raise FileExistsError(output)
     geometry = DiskGeometry(cyls=size_mib, heads=64, secs=32)
@@ -94,19 +170,22 @@ def create_disk(
         raw.create(geometry.get_num_blocks())
         disk = RDisk(raw)
         disk.create(geometry)
-        system = _format(disk, "flash", (1, SYSTEM_MIB), PartitionBlock.FLAG_BOOTABLE)
+        system = _format(disk, "system", (1, SYSTEM_MIB), boot=True)
         _pack(system, source, output)
         if overlay is not None:
             _apply_overlay(system, overlay)
+        icon = system.get_path_name(DRAWER_ICON)
+        icon = icon and full_screen(icon.get_file_data())
         system.close()
-        second = _format(
-            disk,
-            "flash2",
-            (SYSTEM_MIB + 1, size_mib - 1),
-            dos_type=DOS7 if data is not None else DOS3,
-        )
+        state = _format(disk, "state", (SYSTEM_MIB + 1, last), buffers=30)
+        state.create_dir(FSString("Saves"))
+        if icon:
+            saves = arrange({"Saves.info": icon})["Saves.info"]
+            state.write_file(saves, FSString("Saves.info"))
+        state.close()
+        user = _format(disk, "user", (last + 1, size_mib - 1))
         if data is not None:
-            _pack(second, data, output)
-        second.close()
+            _pack_titles(user, data, output, icon)
+        user.close()
         raw.flush()
         output.hardlink_to(image.name)

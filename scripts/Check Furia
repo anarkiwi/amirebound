@@ -1,0 +1,36 @@
+; Check that the parts of a Furia EC020 are detected and switched on.
+FailAt 21
+Echo "Furia EC020 check*N"
+FuriaTune >T:furia status
+Search >NIL: T:furia "no furia"
+If WARN
+  Echo "PASS  Accelerator found"
+Else
+  Echo "FAIL  Accelerator not found. Reseat the card on the CPU."
+EndIf
+CPU >NIL: CHECK 68020
+If WARN
+  Echo "FAIL  No 68020 CPU"
+Else
+  Echo "PASS  68020 CPU"
+EndIf
+CPU >NIL: CHECK 68882
+If WARN
+  Echo "FAIL  No 68882 FPU. It may be off: FuriaTune fpu on"
+Else
+  Echo "PASS  68882 FPU"
+EndIf
+; More than 4 MB free rules out PCMCIA mode, which has only 4 MB in total.
+Set fast `Avail FAST`
+If $fast GT 4194304 VAL
+  Echo "PASS  Fast RAM: $fast bytes free"
+Else
+  Echo "FAIL  Fast RAM: only $fast bytes free. PCMCIA mode uses 4 MB."
+EndIf
+Echo "*NMemory:"
+Avail
+Echo "*NSettings:"
+Type T:furia
+CPU
+Echo "*NNow run Hardware Report for speed and AmigaTestKit to test the memory."
+Ask "Press RETURN to close."

@@ -1,0 +1,14 @@
+; Save a full xSysInfo report with benchmarks.
+FailAt 21
+If NOT EXISTS state:Reports
+  MakeDir state:Reports
+EndIf
+Echo "Testing the CPU, memory and drives. Please wait..."
+SYS:Diagnostics/xSysInfo >state:Reports/Hardware.txt FULL
+If WARN
+  Echo "The report failed."
+Else
+  Type state:Reports/Hardware.txt
+  Echo "*NSaved as state:Reports/Hardware.txt"
+EndIf
+Ask "Press RETURN to close."

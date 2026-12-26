@@ -20,6 +20,7 @@ CMD ["sh", "-ec", "black --check . && pylint *.py tests && pysayme check --behav
 
 FROM runtime AS app
 COPY *.py platforms.toml .
+COPY scripts scripts
 COPY --from=imager /hst/hst.imager /usr/local/bin/
 ENV HOME=/tmp DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 DOTNET_BUNDLE_EXTRACT_BASE_DIR=/tmp/dotnet
 ADD --chmod=644 --checksum=sha256:f0b5dfd798483896c428ffd211fab3726bb1830bba6fc940da6fa4eb2d0715df https://github.com/anarkiwi/fpu060/releases/download/v0.1.0/softieee.library .

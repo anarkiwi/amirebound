@@ -17,6 +17,10 @@ WHD_MOUNT = --mount "type=bind,src=$(WHDLOAD),dst=/whdload,readonly"
 WHD_ARG = --whdload /whdload
 endif
 
+ifeq ($(strip $(DIAGNOSTICS)),0)
+DIAG_ARG = --no-diagnostics
+endif
+
 ifneq ($(strip $(FAST_SOFTIEEE)),)
 CPU_ARG = --fast-softieee
 endif
@@ -37,7 +41,7 @@ endif
 .PHONY: install image check prepare pack test collection selection
 install: image
 	mkdir -p "$(OUTPUT)"
-	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(DATA_MOUNT) $(WHD_MOUNT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) $(WHD_ARG) $(CPU_ARG) $(FPU_ARG)
+	$(RUN) --tmpfs /tmp:mode=1777 $(INPUT) $(OUT) $(DATA_MOUNT) $(WHD_MOUNT) $(IMAGE) install $(PROFILE) /out/$(PROFILE).img --size-mib $(SIZE_MIB) $(DATA_ARG) $(WHD_ARG) $(DIAG_ARG) $(CPU_ARG) $(FPU_ARG)
 
 image:
 	docker build -t $(IMAGE) .
