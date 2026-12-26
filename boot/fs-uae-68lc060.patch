@@ -1,0 +1,31 @@
+--- a/src/fpp.cpp
++++ b/src/fpp.cpp
+@@ -705,8 +705,7 @@
+ 			regs.exp_src1 = *src;
+ 		regs.exp_type = type;
+ 		if (type == FPU_EXP_DISABLED) {
+-			// current PC
+-			newpc = oldpc;
++			// PC = next instruction, followed by the PC of this one
+ 			m68k_areg (regs, 7) -= 4;
+ 			x_put_long (m68k_areg (regs, 7), oldpc);
+ 			m68k_areg (regs, 7) -= 4;
+@@ -785,6 +784,9 @@
+ {
+ 	if ((currprefs.cpu_model == 68060 && (currprefs.fpu_model == 0 || (regs.pcr & 2)))
+ 		|| (currprefs.cpu_model == 68040 && currprefs.fpu_model == 0)) {
++			// (An)+ and -(An) are unchanged if the FPU is disabled
++			if (fpu_mmu_fixup)
++				m68k_areg (regs, mmufixup[0].reg) = mmufixup[0].value;
+ 			fpu_op_unimp (opcode, extra, ea, oldpc, FPU_EXP_DISABLED, NULL, -1, -1);
+ 			return;
+ 	}
+@@ -1630,6 +1632,8 @@
+ 	switch (mode)
+ 	{
+ 		case 0:
++			if (fault_if_no_fpu (opcode, extra, 0, oldpc))
++				return 1;
+ 			switch (size)
+ 			{
+ 				case 6:

@@ -6,7 +6,7 @@ Build private raw AmigaOS 3.2.3 flash images from licensed installation media wi
 |---|---|---|
 | `a600-furia` | A600, Furia | English PAL Workbench, 68020 support, FuriaTune, offline |
 | `a600-furia-ecsv2` | A600, Furia, Indivision ECS V2 | As above, plus the Indivision tools |
-| `cd32-tf360` | CD32, TF360, 68LC060 | MMULib, SoftIEEE, SLIP, Roadshow 1.15, MUI, AmiSSL 6.2, IBrowse 3.1 |
+| `cd32-tf360` | CD32, TF360, 68LC060 | MMULib, SoftIEEE, SLIP, Roadshow 1.15, MUI, AmiSSL 6.2, IBrowse 3.1, DCTelnet |
 
 ```sh
 make install PROFILE=a600-furia
@@ -15,6 +15,8 @@ make test
 ```
 
 `make collection` merges games and demos from old backups, and `make selection` picks those a machine can run. See the [library guide](docs/library.md).
+
+`make rom` builds [custom ROMs](docs/roms.md) for these machines.
 
 Images include [system information and hardware tests](docs/diagnostics.md).
 

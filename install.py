@@ -33,6 +33,14 @@ def _entries(image):
         device.close()
 
 
+def read_disk(image):
+    """Read every file of a floppy image, by its lower case path."""
+    return {
+        str(path).lower(): bytes(entry.get_file_data())
+        for path, entry in _entries(image)
+    }
+
+
 def _storage(path):
     top = path.parts[0]
     if top in ("Keymaps", "Printers") or (top == "Monitors" and path.stem == "PAL"):

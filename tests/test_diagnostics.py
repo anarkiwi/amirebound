@@ -6,7 +6,6 @@ from zipfile import ZipFile
 import pytest
 
 import diagnostics
-from icons import NO_POSITION, move
 
 ICON = bytes.fromhex("e310") + bytes(76)
 
@@ -35,7 +34,7 @@ def test_diagnostics(tmp_path, machine):
     assert (drawer / "SysInfo").read_bytes() == ICON + b"SysInfo/SysInfo"
     assert (system / "Libs/identify.library").is_file()
     icon = ICON + diagnostics.DRAWER_ICON.encode()
-    assert (system / "Diagnostics.info").read_bytes() == move(icon, NO_POSITION)
+    assert (system / "Diagnostics.info").read_bytes() == icon
     icons = [path.read_bytes() for path in drawer.glob("*.info")]
     assert len({icon[58:66] for icon in icons}) == len(icons)
     assert (drawer / "Check Furia").is_file() == (machine == "a600")
