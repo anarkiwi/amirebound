@@ -93,7 +93,7 @@ def test_unknown_module():
 
 
 def test_cli(tmp_path):
-    """The chips keep the extended ROM, and nothing is overwritten."""
+    """The chip keeps the extended ROM, and nothing is overwritten."""
     archive, output = tmp_path / "archive", tmp_path / "out"
     recipe = rom.Recipe(("bank0", "bank1"), "3.2", replace=("libs/a",))
     extended = b"\x55" * rom.SIZE
@@ -116,7 +116,7 @@ def test_cli(tmp_path):
         (archive / "bank0").write_bytes(bytes(rom.SIZE))
         with pytest.raises(ValueError, match="checksum mismatch"):
             rom.main(args)
-    chips = [(output / f"cd32-burn-bank-{i}.bin").read_bytes() for i in range(2)]
+    chip = (output / "cd32-burn.bin").read_bytes()
     main = (output / "cd32-emulator.bin").read_bytes()
-    assert rom.join(chips) == extended + main
+    assert rom.join([chip[: rom.SIZE], chip[rom.SIZE :]]) == extended + main
     assert set(rom.locate(main, MODULES | new)) == set(MODULES)
