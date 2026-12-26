@@ -13,14 +13,12 @@ from amitools.fs.block.rdb.PartitionBlock import PartitionBlock
 from amitools.fs.rdb.RDisk import RDisk
 from tqdm import tqdm
 
-from icons import unplaced
+from icons import arrange, full_screen
 
 SYSTEM_MIB = 256
 STATE_MIB = 256
 SPARE_MIB = 16
 BLOCK = 4096
-# Titles are in drawers such as Games/A. Their own drawers keep their layout.
-TITLE_LEVEL = 3
 MAX_TRANSFER = 0x1FE00
 DRAWER_ICON = FSString("Prefs/Env-Archive/Sys/def_drawer.info")
 
@@ -65,27 +63,26 @@ def _apply_overlay(volume, overlay):
 
 
 class _Packer(Imager):
-    """Pack a directory. Icons in the top levels lose their saved positions."""
+    """Pack a directory, replacing the contents of some files."""
 
-    def __init__(self, progress, unplaced_levels):
+    def __init__(self, progress, contents):
         super().__init__()
         self.progress = progress
-        self.unplaced_levels = unplaced_levels
+        self.contents = contents
 
     def pack_entry(self, in_path, parent_node):
         name = Path(in_path).name
-        parent = parent_node.get_node_path_name().get_unicode()
-        path = self.pack_ami_path(parent, name)
-        if name.lower().endswith(".info") and path.count("/") < self.unplaced_levels:
-            icon = unplaced(Path(in_path).read_bytes())
+        path = self.pack_ami_path(parent_node.get_node_path_name().get_unicode(), name)
+        if path in self.contents:
             meta = self.pack_meta_info(in_path, path)
-            parent_node.create_file(FSString(name), icon, meta, False).flush()
+            content = self.contents[path]
+            parent_node.create_file(FSString(name), content, meta, False).flush()
         else:
             super().pack_entry(in_path, parent_node)
         self.progress.update()
 
 
-def _pack(volume, source, output, unplaced_levels=0):
+def _pack(volume, source, output, contents=()):
     if not source.is_dir() or source.is_symlink():
         raise NotADirectoryError(source)
     if output.resolve().is_relative_to(source.resolve()):
@@ -96,19 +93,44 @@ def _pack(volume, source, output, unplaced_levels=0):
             raise ValueError(f"Unexpected staging entry: {entry}")
         count += 1
     with tqdm(total=count, desc=f"Packing {volume.name}", unit="entry") as progress:
-        imager = _Packer(progress, unplaced_levels)
+        imager = _Packer(progress, contents)
         imager.pack_begin(str(source))
         for entry in sorted(source.iterdir()):
             imager.pack_entry(str(entry), volume.get_root_dir())
 
 
-def _add_drawer_icons(volume, data, icon):
-    """Show the folders above the titles, which bring their own icons."""
-    for pattern in ("*", "*/*"):
-        for path in sorted(data.glob(pattern)):
-            name = FSString(path.relative_to(data).as_posix() + ".info")
-            if path.is_dir() and volume.get_path_name(name) is None:
-                volume.write_file(icon, name)
+def _title_icons(data, drawer):
+    """Arrange the icons of titles and of the drawers above them, by path.
+
+    Drawers without an icon get the given one.
+    """
+    if not data.is_dir():
+        raise NotADirectoryError(data)
+    result = {}
+    parents = [data]
+    for level in range(3):
+        for parent in parents:
+            icons = {
+                path.name: path.read_bytes()
+                for path in parent.iterdir()
+                if path.name.lower().endswith(".info") and path.is_file()
+            }
+            if drawer and level < 2:
+                present = {name.lower() for name in icons}
+                names = (f"{path.name}.info" for path in parent.glob("*/"))
+                icons |= {n: drawer for n in names if n.lower() not in present}
+            for name, icon in arrange(icons).items():
+                result[(parent / name).relative_to(data).as_posix()] = icon
+        parents = [path for parent in parents for path in parent.glob("*/")]
+    return result
+
+
+def _pack_titles(volume, data, output, drawer):
+    icons = _title_icons(data, drawer)
+    _pack(volume, data, output, icons)
+    for name, icon in icons.items():
+        if not (data / name).exists():
+            volume.write_file(icon, FSString(name))
 
 
 def fitted_mib(data):
@@ -153,18 +175,17 @@ def create_disk(
         if overlay is not None:
             _apply_overlay(system, overlay)
         icon = system.get_path_name(DRAWER_ICON)
-        icon = icon and unplaced(icon.get_file_data())
+        icon = icon and full_screen(icon.get_file_data())
         system.close()
         state = _format(disk, "state", (SYSTEM_MIB + 1, last), buffers=30)
         state.create_dir(FSString("Saves"))
         if icon:
-            state.write_file(icon, FSString("Saves.info"))
+            saves = arrange({"Saves.info": icon})["Saves.info"]
+            state.write_file(saves, FSString("Saves.info"))
         state.close()
         user = _format(disk, "user", (last + 1, size_mib - 1))
         if data is not None:
-            _pack(user, data, output, TITLE_LEVEL)
-            if icon:
-                _add_drawer_icons(user, data, icon)
+            _pack_titles(user, data, output, icon)
         user.close()
         raw.flush()
         output.hardlink_to(image.name)

@@ -1,5 +1,6 @@
 """Read back newly formatted Amiga partitions."""
 
+import struct
 from contextlib import contextmanager
 
 import pytest
@@ -11,7 +12,6 @@ from amitools.fs.blkdev.RawBlockDevice import RawBlockDevice
 from amitools.fs.rdb.RDisk import RDisk
 
 from disk import create_disk, fitted_mib
-from icons import unplaced
 
 
 @contextmanager
@@ -95,35 +95,32 @@ def test_disk(tmp_path, with_data):
 
 
 def test_icons(tmp_path):
-    """Drawers and titles are arranged by Workbench, but a title keeps its layout."""
-    placed = bytes.fromhex("e310") + bytes(56) + b"position" + b"image"
-    free = placed.replace(b"position", bytes.fromhex("80000000") * 2)
+    """Drawers and titles are arranged, but the contents of a title are not."""
+    icon = bytearray(struct.pack(">2s10x2H", b"\xe3\x10", 50, 20).ljust(86, b"\0"))
+    icon[48] = 2
     source, data = tmp_path / "system", tmp_path / "data"
-    default = source / "Prefs/Env-Archive/Sys/def_drawer.info"
-    default.parent.mkdir(parents=True)
-    default.write_bytes(placed)
-    (data / "Games/A/Title").mkdir(parents=True)
-    for name in ("Games/A/Title.info", "Games/A/Title/Play.INFO"):
-        (data / name).write_bytes(placed)
-    sidecar = data / "Games/A/Title.info.uaem"
-    sidecar.write_text("-s--rwed 2023-01-01 00:00:00.00 \n", encoding="utf-8")
-    output = tmp_path / "disk.img"
-    create_disk(source, output, 0, data=data)
-    with volumes(output) as (system, state, user):
-        assert system.read_file(FSString(str(default.relative_to(source)))) == placed
-        assert state.read_file(FSString("Saves.info")) == free
-        for name in ("Games.info", "Games/A.info", "Games/A/Title.info"):
-            assert user.read_file(FSString(name)) == free
-        assert user.read_file(FSString("Games/A/Title/Play.INFO")) == placed
-        title = user.get_path_name(FSString("Games/A/Title.info"))
+    default = "Prefs/Env-Archive/Sys/def_drawer.info"
+    (source / default).parent.mkdir(parents=True)
+    (source / default).write_bytes(icon)
+    (data / "Games/A/One").mkdir(parents=True)
+    for name in ("One.info", "Two.info", "One/Play.info"):
+        (data / "Games/A" / name).write_bytes(icon)
+    (data / "Games/A/One.info.uaem").write_text(
+        "-s--rwed 2023-01-01 00:00:00.00 \n", encoding="utf-8"
+    )
+    create_disk(source, tmp_path / "disk.img", 0, data=data)
+    with volumes(tmp_path / "disk.img") as (system, state, user):
+        assert system.read_file(FSString(default)) == icon
+        assert user.read_file(FSString("Games/A/One/Play.info")) == icon
+        drawers = [user.read_file(FSString(n)) for n in ("Games.info", "Games/A.info")]
+        assert drawers == [state.read_file(FSString("Saves.info"))] * 2
+        assert struct.unpack_from(">4h", drawers[0], 78) == (0, 11, 640, 245)
+        titles = [user.read_file(FSString(f"Games/A/{n}.info")) for n in ("One", "Two")]
+        assert titles[0][58:66] < titles[1][58:66]
+        assert titles[0][66:] == icon[66:]
+        title = user.get_path_name(FSString("Games/A/One.info"))
         assert title.get_meta_info().get_protect_str() == "-s--rwed"
-        assert not user.get_path_name(FSString("Games/A/Title.info.uaem"))
-
-
-@pytest.mark.parametrize("content", [b"", b"text", bytes.fromhex("e310")])
-def test_not_an_icon(content):
-    """Files which are not whole icons stay as they are."""
-    assert unplaced(content) == content
+        assert not user.get_path_name(FSString("Games/A/One.info.uaem"))
 
 
 def test_fitted(tmp_path):

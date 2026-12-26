@@ -6,9 +6,9 @@ from zipfile import ZipFile
 import pytest
 
 import diagnostics
-from icons import unplaced
+from icons import NO_POSITION, move
 
-ICON = bytes.fromhex("e310") + bytes(56) + b"position"
+ICON = bytes.fromhex("e310") + bytes(76)
 
 
 @pytest.mark.parametrize("machine", ["a600", "cd32"])
@@ -20,7 +20,9 @@ def test_diagnostics(tmp_path, machine):
         (archive / package).touch()
     with ZipFile(archive / diagnostics.TESTKIT, "w") as package:
         for suffix in ("", ".info", ".adf"):
-            package.writestr("AmigaTestKit-1.21/AmigaTestKit" + suffix, "kit" + suffix)
+            package.writestr(
+                "AmigaTestKit-1.21/AmigaTestKit" + suffix, ICON + suffix.encode()
+            )
     for name in (diagnostics.SCRIPT_ICON, diagnostics.DRAWER_ICON, "Libs/x"):
         (system / name).parent.mkdir(parents=True, exist_ok=True)
         (system / name).write_bytes(ICON + name.encode())
@@ -29,13 +31,11 @@ def test_diagnostics(tmp_path, machine):
     with patch.dict(diagnostics.READERS, {".lha": lha}):
         diagnostics.install_diagnostics(archive, system, machine)
     drawer = system / "Diagnostics"
-    assert (drawer / "AmigaTestKit.adf").read_bytes() == b"kit.adf"
+    assert (drawer / "AmigaTestKit.adf").read_bytes() == ICON + b".adf"
     assert (drawer / "SysInfo").read_bytes() == ICON + b"SysInfo/SysInfo"
     assert (system / "Libs/identify.library").is_file()
-    for path, name in (
-        (system / "Diagnostics.info", diagnostics.DRAWER_ICON),
-        (drawer / "Hardware Report.info", diagnostics.SCRIPT_ICON),
-        (drawer / "SysInfo.info", "SysInfo/SysInfo.info"),
-    ):
-        assert path.read_bytes() == unplaced(ICON) + name.encode()
+    icon = ICON + diagnostics.DRAWER_ICON.encode()
+    assert (system / "Diagnostics.info").read_bytes() == move(icon, NO_POSITION)
+    icons = [path.read_bytes() for path in drawer.glob("*.info")]
+    assert len({icon[58:66] for icon in icons}) == len(icons)
     assert (drawer / "Check Furia").is_file() == (machine == "a600")
