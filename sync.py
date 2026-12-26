@@ -5,7 +5,7 @@ import gzip
 import os
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import closing
 from multiprocessing import get_context
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -14,8 +14,6 @@ import numpy as np
 from amitools.fs.ADFSVolume import ADFSVolume
 from amitools.fs.DosType import DOS3, DOS7
 from amitools.fs.FSString import FSString
-from amitools.fs.blkdev.RawBlockDevice import RawBlockDevice
-from amitools.fs.rdb.RDisk import RDisk
 from tqdm import tqdm
 
 from disk import (
@@ -28,26 +26,11 @@ from disk import (
     pack_titles,
 )
 from icons import full_screen
-from recover import recover, walk
+from recover import open_disk, recover, walk
 
 LAYOUT = {"system": DOS3, "state": DOS7, "user": DOS7}
 CHUNK = 1024
 SHOWN = 20
-
-
-@contextmanager
-def open_disk(path, stream=None):
-    """Open the partition table of a card or image."""
-    raw = RawBlockDevice(str(path), read_only=stream is None, fobj=stream)
-    raw.open()
-    try:
-        disk = RDisk(raw)
-        if not disk.open():
-            raise ValueError(f"no Amiga partition table on {path}")
-        yield disk
-    finally:
-        if stream is None:
-            raw.close()
 
 
 def device(disk, name):
@@ -186,7 +169,7 @@ def build(card, data, work):
     with open(card, "rb") as stream:
         shadow.write(stream.read(first))
     shadow.truncate(size)
-    with open_disk(shadow.name, shadow) as disk:
+    with open_disk(shadow.name, read_only=False) as disk:
         user = create_volume(device(disk, "user"), "user", DOS7)
         pack_titles(user, data, Path(shadow.name), icon)
         user.close()

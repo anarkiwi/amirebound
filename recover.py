@@ -4,14 +4,30 @@ import argparse
 import hashlib
 import json
 import struct
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from amitools.fs.ADFSVolume import ADFSVolume
 from amitools.fs.MetaInfoFSUAE import MetaInfoFSUAE
 from amitools.fs.blkdev.BlkDevFactory import BlkDevFactory
+from amitools.fs.blkdev.RawBlockDevice import RawBlockDevice
+from amitools.fs.rdb.RDisk import RDisk
 from tqdm import tqdm
+
+
+@contextmanager
+def open_disk(path, read_only=True):
+    """Open the partition table of a disk or image."""
+    raw = RawBlockDevice(str(path), read_only=read_only)
+    raw.open()
+    try:
+        disk = RDisk(raw)
+        if not disk.open():
+            raise ValueError(f"No Amiga partition table: {path}")
+        yield disk
+    finally:
+        raw.close()
 
 
 def _string(header, start):

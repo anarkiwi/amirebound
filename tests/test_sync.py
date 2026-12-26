@@ -55,7 +55,7 @@ def make_new(tmp_path):
 
 def edit(card, partition, name, content):
     """Write a file as a running Amiga would."""
-    with card.open("r+b") as stream, sync.open_disk(card, stream) as disk:
+    with sync.open_disk(card, read_only=False) as disk:
         volume = sync.open_volume(disk, partition)
         if volume.get_path_name(FSString(name)):
             volume.delete(FSString(name))
@@ -187,7 +187,7 @@ def test_other_cards(tmp_path, card, new):
         run(empty, new, tmp_path / "backup", "--write")
     copy = tmp_path / "copy.img"
     shutil.copy(card, copy)
-    with copy.open("r+b") as stream, sync.open_disk(copy, stream) as disk:
+    with sync.open_disk(copy, read_only=False) as disk:
         sync.create_volume(sync.device(disk, "system"), "other", DOS3).close()
         disk.rawblk.flush()
     before = snapshot(copy)

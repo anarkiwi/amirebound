@@ -17,11 +17,9 @@ from tempfile import TemporaryDirectory
 import lhafile
 import zstandard
 from amitools.fs import DosType
-from amitools.fs.blkdev.RawBlockDevice import RawBlockDevice
-from amitools.fs.rdb.RDisk import RDisk
 from tqdm import tqdm
 
-from recover import recover, slave_header
+from recover import open_disk, recover, slave_header
 
 CATALOG = "catalog.jsonl"
 PLATFORMS = Path(__file__).with_name("platforms.toml")
@@ -122,24 +120,11 @@ def _copy_disk(image, output, size):
         target.truncate(size)
 
 
-@contextmanager
-def _disk(path, read_only=True):
-    raw = RawBlockDevice(str(path), read_only=read_only)
-    raw.open()
-    try:
-        disk = RDisk(raw)
-        if not disk.open():
-            raise ValueError(f"No Amiga partition table: {path}")
-        yield disk
-    finally:
-        raw.close()
-
-
 def _extract_pfs(image, names, size, output):
     """Extract with hst-imager, which only accepts the PFS tag for PFS3 volumes."""
     copy = output.parent / "disk.img"
     _copy_disk(image, copy, size)
-    with _disk(copy, read_only=False) as disk:
+    with open_disk(copy, read_only=False) as disk:
         for part in disk.parts:
             if part.part_blk.dos_env.dos_type == DosType.PDS3:
                 part.part_blk.dos_env.dos_type = DosType.PFS3
@@ -155,7 +140,7 @@ def _extract_pfs(image, names, size, output):
 
 @contextmanager
 def _image(path):
-    with _disk(path) as disk:
+    with open_disk(path) as disk:
         kinds = {
             str(p.get_drive_name()): p.part_blk.dos_env.dos_type for p in disk.parts
         }
