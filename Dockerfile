@@ -16,7 +16,7 @@ FROM runtime AS test
 COPY requirements-test.txt .
 RUN pip install --no-cache-dir -r requirements-test.txt
 COPY . .
-CMD ["sh", "-ec", "black --check . && pylint *.py tests && pysayme check --behaviour && python -m pytest -n auto --dist=worksteal --cov=. --cov-fail-under=86"]
+CMD ["sh", "-ec", "black --check . && pylint *.py tests && pysayme check --behaviour && python -m pytest -n auto --dist=worksteal -p no:pysayme --cov=. --cov-fail-under=86"]
 
 FROM runtime AS app
 COPY *.py platforms.toml .

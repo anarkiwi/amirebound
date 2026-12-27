@@ -4,3 +4,9 @@ extension-pkg-allow-list = ["lzhlib"]
 disable = ["missing-function-docstring", "missing-class-docstring"]
 [tool.coverage.run]
 omit = ["tests/*"]
+[tool.pysayme]
+roots = ["."]
+requirements = "requirements.txt"
+strict-roots = true
+strict-reasons = true
+vectorize = true
